@@ -14,7 +14,10 @@ extends RefCounted
 # boost your own roll, not an opponent's), "requires_not_yet_rolled": bool
 # (only for a "turn" timing -- this level can't be cast once the current
 # player has already rolled this turn, e.g. Hasty Exit's Level 1 is
-# explicitly "before rolling") -- see _level_timing_allowed()),
+# explicitly "before rolling"), "requires_rolls_left": bool (the current
+# player can't cast it once their last roll this turn has resolved -- no
+# doubles left to roll -- at any timing; Pilgrimage, Go For the Kill) -- see
+# _level_timing_allowed()),
 # ...whatever other fields that spell's cast handler in main.gd needs}}}.
 const SPELLS: Dictionary = {
 	"T1 Burn Spell": {
@@ -446,9 +449,9 @@ const SPELLS: Dictionary = {
 		"color": "green",
 		"icon": "res://Magopoly Assets/Magopoly Expansions/AB A 7 Unclaimed Wilderness.png",
 		"levels": {
-			1: {"description": "Reveal 1 random unowned property. You may buy it; the money goes to Free Parking.", "count": 1, "requires_current_player": true, "requires_not_yet_rolled": true},
-			2: {"description": "Reveal 2 random unowned properties. You may buy any of them; the money goes to Free Parking.", "count": 2, "requires_current_player": true, "requires_not_yet_rolled": true},
-			3: {"description": "Reveal 3 random unowned properties. You may buy any of them; the money goes to Free Parking.", "count": 3, "requires_current_player": true, "requires_not_yet_rolled": true},
+			1: {"description": "Reveal 1 random unowned property. You may buy it; the money goes to Free Parking.", "count": 1, "requires_current_player": true},
+			2: {"description": "Reveal 2 random unowned properties. You may buy any of them; the money goes to Free Parking.", "count": 2, "requires_current_player": true},
+			3: {"description": "Reveal 3 random unowned properties. You may buy any of them; the money goes to Free Parking.", "count": 3, "requires_current_player": true},
 		},
 	},
 	# Slow.
@@ -568,9 +571,9 @@ const SPELLS: Dictionary = {
 		"color": "pink",
 		"icon": "res://Magopoly Assets/Magopoly Expansions/B 3 1 Pilgrimage.png",
 		"levels": {
-			1: {"description": "Choose 1 unowned property. When you pass it while moving this turn, you may buy it.", "count": 1, "requires_current_player": true},
-			2: {"description": "Choose 2 unowned properties with different colors. When you pass them while moving this turn, you may buy them.", "count": 2, "distinct_colors": true, "requires_current_player": true},
-			3: {"description": "Choose 2 unowned properties. When you pass them while moving this turn, you may buy them.", "count": 2, "requires_current_player": true},
+			1: {"description": "Choose 1 unowned property. When you pass it while moving this turn, you may buy it.", "count": 1, "requires_current_player": true, "requires_rolls_left": true},
+			2: {"description": "Choose 2 unowned properties with different colors. When you pass them while moving this turn, you may buy them.", "count": 2, "distinct_colors": true, "requires_current_player": true, "requires_rolls_left": true},
+			3: {"description": "Choose 2 unowned properties. When you pass them while moving this turn, you may buy them.", "count": 2, "requires_current_player": true, "requires_rolls_left": true},
 		},
 	},
 	"Seize the Opportunity": {
@@ -604,9 +607,9 @@ const SPELLS: Dictionary = {
 		"color": "green",
 		"icon": "res://Magopoly Assets/Magopoly Expansions/B 7 1 Go For the Kill.png",
 		"levels": {
-			1: {"description": "Whenever you pass other players while moving this turn, each player you pass pays you $100.", "amount": 100, "timings": ["turn", "roll_response", "spell_response"], "requires_current_player": true},
-			2: {"description": "Whenever you pass other players while moving this turn, each player you pass pays you $200.", "amount": 200, "timings": ["turn", "roll_response", "spell_response"], "requires_current_player": true},
-			3: {"description": "Whenever you pass other players while moving this turn, each player you pass pays you $300.", "amount": 300, "timings": ["turn", "roll_response", "spell_response"], "requires_current_player": true},
+			1: {"description": "Whenever you pass other players while moving this turn, each player you pass pays you $100.", "amount": 100, "timings": ["turn", "roll_response", "spell_response"], "requires_current_player": true, "requires_rolls_left": true},
+			2: {"description": "Whenever you pass other players while moving this turn, each player you pass pays you $200.", "amount": 200, "timings": ["turn", "roll_response", "spell_response"], "requires_current_player": true, "requires_rolls_left": true},
+			3: {"description": "Whenever you pass other players while moving this turn, each player you pass pays you $300.", "amount": 300, "timings": ["turn", "roll_response", "spell_response"], "requires_current_player": true, "requires_rolls_left": true},
 		},
 	},
 	"Fated Ending": {

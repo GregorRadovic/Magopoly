@@ -5595,6 +5595,7 @@ func _burn_spell_for_attunement(caster: Node2D, hand_index: int, spell_name: Str
 # "requires_current_player" is the opposite (used by T3 Escape Spell -- it
 # only makes sense on your *own* roll, not an opponent's) and additionally
 # requires the caster BE whoever the timing is centered on.
+# "requires_rolls_left": see the check at the top of the function.
 # "requires_not_yet_rolled" only matters for "turn": it additionally requires
 # the current player not have already rolled this turn (see
 # _awaiting_end_turn) -- used by Hasty Exit's Level 1, which is explicitly
@@ -5606,6 +5607,12 @@ func _level_timing_allowed(caster: Node2D, spell_name: String, level: int) -> bo
 	var excludes_caster: bool = level_info.get("exclude_current_player", false) and is_caster_current
 	var requires_caster: bool = level_info.get("requires_current_player", false) and not is_caster_current
 	var caster_has_paused: bool = _response_window_paused_by[caster.player_id]
+	# "requires_rolls_left" (Pilgrimage, Go For the Kill -- "while moving this
+	# turn"): once the caster's last roll of their turn has resolved (no
+	# doubles to roll again -- _awaiting_end_turn), they won't move again, so
+	# the spell would do nothing. Blocked at every timing, responses included.
+	if level_info.get("requires_rolls_left", false) and is_caster_current and _awaiting_end_turn:
+		return false
 
 	if timings.has("turn") and not _response_window_open:
 		var already_rolled: bool = level_info.get("requires_not_yet_rolled", false) and _awaiting_end_turn
@@ -5711,6 +5718,22 @@ func _spell_extra_validation(caster: Node2D, spell_name: String, level: int) -> 
 					break
 			if not any_ok:
 				return "No opponent owns a property without houses."
+		"Word of Binding":
+			var any_ok: bool = false
+			for i in _property_space_indices():
+				if _word_of_binding_space_ok(caster, i) and (level != 1 or _can_target_property(caster, i)):
+					any_ok = true
+					break
+			if not any_ok:
+				return "No opponent owns a property %s could name." % who
+		"Outland Settlements":
+			var any_own: bool = false
+			for i in _property_space_indices():
+				if _outland_eligible(caster, i):
+					any_own = true
+					break
+			if not any_own:
+				return "%s doesn't own a property that can have houses." % who
 	return ""
 
 
@@ -5892,8 +5915,10 @@ func _prepare_spell_cast(caster: Node2D, hand_index: int, spell_name: String, le
 		"Anti-Magic Law", "Parasite", "Lethargy":
 			return await _prepare_opponent_ongoing(caster, spell_name, level)
 		# Landmarks
-		"Landmine", "Power Sink", "Outland Settlements", "Toll Road", "Ensnaring Roots":
+		"Landmine", "Power Sink", "Toll Road", "Ensnaring Roots":
 			return await _prepare_simple_landmark(caster, spell_name, level)
+		"Outland Settlements":
+			return await _prepare_outland_settlements(caster, level)
 		"Contested Battlefield":
 			return await _prepare_contested_battlefield(caster, level)
 		"Stabilized Portal":
@@ -7926,7 +7951,12 @@ func _resolve_cramped_cell(caster: Node2D, level: int, target_index: int, amount
 		return
 	if not target.in_jail:
 		_spell_send_to_jail(target, "Cramped Cell")
-	target.jail_turns_left = maxi(target.jail_turns_left, turns)
+		# A fresh sentence is exactly the card's length (2 / 4 / 8 turns),
+		# not the normal 3 that _send_to_jail() starts them on.
+		target.jail_turns_left = turns
+	else:
+		# Already in jail: never shortens what they have left.
+		target.jail_turns_left = maxi(target.jail_turns_left, turns)
 	# Paying yourself is a no-op, so a self-cast just jails you.
 	if target_index != caster.player_id:
 		target.cramped_cell_debts.append({"creditor": caster.player_id, "amount": amount})
@@ -9090,16 +9120,12 @@ func _apply_fated_ending(player: Node2D, die1: int, die2: int) -> Vector2i:
 
 func _prepare_word_of_binding(caster: Node2D, level: int) -> Callable:
 	if level == 1:
-		var space_index: int = await _pick_property_space(caster, "Word of Binding: name a property.", func(_i: int) -> bool: return true)
+		var space_index: int = await _pick_property_space(caster, "Word of Binding: name an opponent's property.", func(i: int) -> bool: return _word_of_binding_space_ok(caster, i))
 		if space_index == -1:
 			return Callable()
 		_spell_target_property(space_index)
 		return _resolve_word_of_binding.bind(caster, level, {"space": space_index})
-	var colors: Array[String] = []
-	for i in _property_space_indices():
-		var c: String = board.get_space_info(i).get("color", "")
-		if c != "" and not colors.has(c):
-			colors.append(c)
+	var colors: Array[String] = _word_of_binding_colors(caster)
 	var entries: Array = []
 	for k in colors.size():
 		var group: Array[int] = []
@@ -9108,11 +9134,28 @@ func _prepare_word_of_binding(caster: Node2D, level: int) -> Callable:
 				group.append(i)
 		# "spaces": hovering the entry lights them up (_on_picker_entry_hovered).
 		entries.append({"index": k, "name": colors[k].capitalize().replace("_", " "), "color": board.COLOR_GROUP_COLORS.get(colors[k], Color.WHITE), "spaces": group})
-	_pp_open("Word of Binding: name a color.", entries)
+	_pp_open("Word of Binding: name a color an opponent owns property in.", entries)
 	var pick: int = await _pp_result()
 	if pick < 0 or pick >= colors.size():
 		return Callable()
 	return _resolve_word_of_binding.bind(caster, level, {"color": colors[pick]})
+
+
+# Word of Binding only saves money on opponents' property: a property you own
+# or nobody owns never charges you, so naming one would waste the card.
+func _word_of_binding_space_ok(caster: Node2D, space_index: int) -> bool:
+	var owner_id: int = board.spaces[space_index].owner_id
+	return owner_id != -1 and owner_id != caster.player_id and not players[owner_id].is_bankrupt
+
+
+# Level 2's colors: those with at least one property an opponent owns.
+func _word_of_binding_colors(caster: Node2D) -> Array[String]:
+	var colors: Array[String] = []
+	for i in _property_space_indices():
+		var c: String = board.get_space_info(i).get("color", "")
+		if c != "" and not colors.has(c) and _word_of_binding_space_ok(caster, i):
+			colors.append(c)
+	return colors
 
 
 func _resolve_word_of_binding(caster: Node2D, level: int, data: Dictionary) -> void:
@@ -9167,8 +9210,8 @@ func _resolve_opponent_ongoing(caster: Node2D, spell_name: String, level: int, t
 # Expansion: Landmarks (D)
 # ============================================================================
 
-# Landmine / Power Sink / Outland Settlements / Toll Road / Ensnaring
-# Roots: placed on any property space.
+# Landmine / Power Sink / Toll Road / Ensnaring Roots: placed on any
+# property space. (Outland Settlements has its own step below.)
 func _prepare_simple_landmark(caster: Node2D, spell_name: String, level: int) -> Callable:
 	var space_index: int = await _pick_property_space(caster, "%s: choose a property to place it on." % spell_name, func(_i: int) -> bool: return true)
 	if space_index == -1:
@@ -9180,6 +9223,28 @@ func _prepare_simple_landmark(caster: Node2D, spell_name: String, level: int) ->
 func _resolve_simple_landmark(caster: Node2D, spell_name: String, level: int, space_index: int) -> void:
 	_log("%s places %s (Level %d) on %s." % [PLAYER_NAMES[caster.player_id], spell_name, level, _property_name(space_index)])
 	_add_landmark(spell_name, level, caster.player_id, space_index)
+
+
+# Outland Settlements: only on a color-set property the caster owns -- on
+# anyone else's it could never trigger (_outland_landmark() matches owner).
+func _outland_eligible(caster: Node2D, space_index: int) -> bool:
+	var color_name: String = board.get_space_info(space_index).get("color", "")
+	return board.spaces[space_index].owner_id == caster.player_id and board.HOUSE_COSTS_BY_COLOR.has(color_name)
+
+
+func _prepare_outland_settlements(caster: Node2D, level: int) -> Callable:
+	var space_index: int = await _pick_property_space(caster, "Outland Settlements: choose one of your properties to place it on.", func(i: int) -> bool: return _outland_eligible(caster, i))
+	if space_index == -1:
+		return Callable()
+	_spell_target_property(space_index)
+	return _resolve_outland_settlements.bind(caster, level, space_index)
+
+
+func _resolve_outland_settlements(caster: Node2D, level: int, space_index: int) -> void:
+	if not _outland_eligible(caster, space_index):
+		_log("%s's Outland Settlements fizzles -- %s no longer owns %s." % [PLAYER_NAMES[caster.player_id], PLAYER_NAMES[caster.player_id], _property_name(space_index)])
+		return
+	_resolve_simple_landmark(caster, "Outland Settlements", level, space_index)
 
 
 func _contested_battlefield_ok(caster: Node2D, space_index: int) -> bool:
