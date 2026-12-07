@@ -21,3 +21,6 @@ export_credentials.cfg
 .mono/
 data_*/
 mono_crash.*.json
+
+# Spell test output (tests/spell_tests.tscn)
+/tests/output/

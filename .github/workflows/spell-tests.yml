@@ -1,0 +1,41 @@
+# Runs every level of every spell through the real game code (tests/spell_tests.tscn)
+# and attaches the report. No Godot install needed on your machine:
+# GitHub -> Actions -> "Spell tests" -> "Run workflow", or it runs on its own
+# whenever scripts/ or tests/ change.
+name: Spell tests
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["scripts/**", "scenes/**", "tests/**", "project.godot", ".github/workflows/spell-tests.yml"]
+  pull_request:
+    paths: ["scripts/**", "scenes/**", "tests/**", "project.godot"]
+
+jobs:
+  spell-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GODOT_VERSION: "4.7-stable"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Godot ${{ env.GODOT_VERSION }}
+        run: |
+          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q godot.zip -d "$RUNNER_TEMP/godot"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
+          rm godot.zip
+
+      - name: Import project
+        run: timeout 600 "$GODOT" --headless --path . --import || true
+
+      - name: Run spell tests
+        run: timeout 1500 "$GODOT" --headless --path . res://tests/spell_tests.tscn
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spell-report
+          path: tests/output/
