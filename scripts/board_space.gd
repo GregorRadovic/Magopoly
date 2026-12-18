@@ -10,7 +10,8 @@ signal landmark_clicked(index: int, spell: String)
 # thickness -- the ownership banner juts OUTSIDE the tile toward the board's
 # centre, offset by OWNER_GAP.
 const BORDER: float = 2.0
-const BANNER_H: float = 18.0
+# Tall enough for three houses side by side (HOUSE_W x HOUSE_H) on the strip.
+const BANNER_H: float = 22.0
 const OWNER_T: float = 16.0
 const OWNER_GAP: float = 2.0
 # Price strip, along the tile edge opposite the colour banner.
@@ -120,12 +121,35 @@ var _target_color: Color = Color.RED
 # Toggled by set_landing_highlight().
 var landing_highlight: Panel = null
 
-# Landmarks on this space -- a row of small dots in their owners' colours,
-# centred on the tile, each with its landmark's description as a tooltip.
-# Built in code; filled by set_landmarks() (main.gd's _refresh_landmark_badges).
-const LANDMARK_DOT: float = 17.0
-var landmark_row: HBoxContainer = null
+# Houses and landmarks are drawn on `piece_layer`: a Control the size of the
+# tile *as it reads* (short side across, banner at its top, price at its
+# bottom), turned with the tile's text by _side_rotation() -- so they face
+# the same way as the property on every side of the board.
+#
+# Houses: one icon per house. The first three sit side by side on the colour
+# banner; the 4th and 5th in a second row just under it, above the name
+# (which moves down to make room -- see _name_banner_inset()).
+const HOUSE_W: float = 22.0
+const HOUSE_H: float = 19.0
+const HOUSE_GAP: float = 2.0
+const MAX_HOUSES_SHOWN: int = 5
+# House.png with its grey background made transparent and trimmed (House.png
+# itself is opaque, which showed as a pale box on the colour banner).
+const HOUSE_TEXTURE: Texture2D = preload("res://Magopoly Assets/House Icon.png")
+var piece_layer: Control = null
+var _house_icons: Array[TextureRect] = []
+
+# Landmarks: a small copy of each landmark's card -- about a quarter of the
+# tile's length and width -- framed in its owner's colour, in the tile's
+# bottom corner beside the price. Clicking one zooms the card (main.gd's
+# landmark_clicked handler). Up to LANDMARK_SHOWN; a "+N" on the last one
+# covers the rest (its tooltip lists them all). Filled by set_landmarks()
+# (main.gd's _refresh_landmark_badges).
+const LANDMARK_SHOWN: int = 3
+const LANDMARK_FRAME: float = 1.5
+const LANDMARK_GAP: float = 2.0
 var _landmark_items: Array = []
+var _landmark_cards: Array[Control] = []
 # Board pick (main.gd's _pick_board_space): 1 = can be chosen (gold frame,
 # brighter on hover), -1 = can't (dimmed), 0 = no pick in progress.
 # Toggled by set_pick_state(). Built in code; sits under the target frame.
@@ -138,7 +162,7 @@ var _pick_hovered: bool = false
 func _ready() -> void:
 	_build_landing_highlight()
 	_build_pick_overlay()
-	_build_landmark_row()
+	_build_piece_layer()
 	_build_target_outline()
 	_apply_layout()
 	_update_label()
@@ -166,71 +190,186 @@ func _build_target_outline() -> void:
 	_position_target_outline()
 
 
-func _build_landmark_row() -> void:
-	landmark_row = HBoxContainer.new()
-	landmark_row.name = "LandmarkRow"
-	landmark_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	landmark_row.add_theme_constant_override("separation", 2)
-	landmark_row.visible = false
-	add_child(landmark_row)
+func _build_piece_layer() -> void:
+	piece_layer = Control.new()
+	piece_layer.name = "PieceLayer"
+	piece_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(piece_layer)
+	for k in MAX_HOUSES_SHOWN:
+		var icon := TextureRect.new()
+		icon.texture = HOUSE_TEXTURE
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.visible = false
+		piece_layer.add_child(icon)
+		_house_icons.append(icon)
+	# The old single icon + number are replaced by the row of houses.
+	if house_icon:
+		house_icon.visible = false
+	if house_count_label:
+		house_count_label.visible = false
 
 
-func _position_landmark_row() -> void:
-	if not landmark_row:
+# The tile as it reads: width across the short side, height along the long
+# one (a corner tile stays square and unturned).
+func _reading_size() -> Vector2:
+	if not is_corner and (board_side == 1 or board_side == 3):
+		return Vector2(tile_size.y, tile_size.x)
+	return tile_size
+
+
+func _position_piece_layer() -> void:
+	if not piece_layer:
 		return
-	var n: int = mini(_landmark_items.size(), 5)
-	var row_w: float = n * LANDMARK_DOT + maxf(0.0, n - 1) * 2.0
-	var x: float = (tile_size.x - row_w) * 0.5
-	var y: float = (tile_size.y - LANDMARK_DOT) * 0.5
-	_set_rect(landmark_row, x, y, x + row_w, y + LANDMARK_DOT)
+	var rs: Vector2 = _reading_size()
+	var c: Vector2 = tile_size * 0.5
+	_set_rect(piece_layer, c.x - rs.x * 0.5, c.y - rs.y * 0.5, c.x + rs.x * 0.5, c.y + rs.y * 0.5)
+	piece_layer.pivot_offset = rs * 0.5
+	piece_layer.rotation = 0.0 if is_corner else _side_rotation()
+	_layout_houses()
+	_layout_landmark_cards()
 
 
-# `items`: [{"color": Color, "text": String, "glyph": String}], one per
-# landmark here: a small square badge in the owner's colour with the
-# card's letter on it (square, so it's never mistaken for a round player
-# token). More than 5 share the last badge (its tooltip lists them all).
+func _layout_houses() -> void:
+	if _house_icons.is_empty():
+		return
+	var rs: Vector2 = _reading_size()
+	var shown: int = clampi(house_count, 0, MAX_HOUSES_SHOWN)
+	for k in _house_icons.size():
+		var icon: TextureRect = _house_icons[k]
+		icon.visible = k < shown
+		if k >= shown:
+			continue
+		var row: int = 0 if k < 3 else 1
+		var in_row: int = mini(shown, 3) if row == 0 else shown - 3
+		var col: int = k if row == 0 else k - 3
+		var row_w: float = in_row * HOUSE_W + (in_row - 1) * HOUSE_GAP
+		var x: float = (rs.x - row_w) * 0.5 + col * (HOUSE_W + HOUSE_GAP)
+		var y: float
+		if row == 0:
+			y = BORDER + (BANNER_H - HOUSE_H) * 0.5   # on the banner
+		else:
+			y = BORDER + BANNER_H + 1.0               # just under it
+		_set_rect(icon, x, y, x + HOUSE_W, y + HOUSE_H)
+
+
+# How far the name sits from the banner edge: below the banner, and below the
+# second row of houses when there is one.
+func _name_banner_inset() -> float:
+	var inset: float = BORDER + BANNER_H
+	if house_count > 3:
+		inset += HOUSE_H + 2.0
+	return inset
+
+
+func _landmark_card_size() -> Vector2:
+	var rs: Vector2 = _reading_size()
+	return Vector2(roundf(rs.x / 4.0), roundf(rs.y / 4.0))
+
+
+func _layout_landmark_cards() -> void:
+	var rs: Vector2 = _reading_size()
+	var size: Vector2 = _landmark_card_size()
+	for k in _landmark_cards.size():
+		# Right-to-left from the bottom-right corner, beside the price.
+		var x: float = rs.x - BORDER - 1.0 - (k + 1) * size.x - k * LANDMARK_GAP
+		var y: float = rs.y - BORDER - 1.0 - size.y
+		_set_rect(_landmark_cards[k], x, y, x + size.x, y + size.y)
+
+
+# `items`: [{"color": Color, "text": String, "glyph": String, "spell": String}],
+# one per landmark here.
 func set_landmarks(items: Array) -> void:
-	if not landmark_row:
+	if not piece_layer:
 		return
 	if items == _landmark_items:
 		return
 	_landmark_items = items.duplicate(true)
-	for child in landmark_row.get_children():
-		child.queue_free()
-	landmark_row.visible = not items.is_empty()
-	for k in mini(items.size(), 5):
-		var dot := Panel.new()
-		dot.custom_minimum_size = Vector2(LANDMARK_DOT, LANDMARK_DOT)
-		dot.mouse_filter = Control.MOUSE_FILTER_PASS
+	for card in _landmark_cards:
+		card.queue_free()
+	_landmark_cards.clear()
+	var shown: int = mini(items.size(), LANDMARK_SHOWN)
+	for k in shown:
+		var spell: String = str(items[k].get("spell", ""))
+		var card := Panel.new()
+		card.name = "Landmark%d" % k
 		var tip: String = str(items[k].get("text", ""))
-		if k == 4 and items.size() > 5:
+		var extra: int = items.size() - LANDMARK_SHOWN
+		if k == shown - 1 and extra > 0:
 			var rest: Array[String] = []
-			for j in range(4, items.size()):
+			for j in range(k, items.size()):
 				rest.append(str(items[j].get("text", "")))
 			tip = "\n".join(rest)
-		dot.tooltip_text = tip
-		dot.mouse_filter = Control.MOUSE_FILTER_STOP
-		dot.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		dot.gui_input.connect(_on_landmark_badge_input.bind(str(items[k].get("spell", ""))))
+		card.tooltip_text = tip
+		card.mouse_filter = Control.MOUSE_FILTER_STOP
+		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		card.gui_input.connect(_on_landmark_badge_input.bind(spell))
+		# The owner's colour as a thin frame round the card.
 		var style := StyleBoxFlat.new()
 		style.bg_color = items[k].get("color", Color.WHITE)
-		style.border_color = Color(0.98, 0.98, 0.95)
-		style.set_border_width_all(2)
-		style.set_corner_radius_all(3)
-		dot.add_theme_stylebox_override("panel", style)
-		var glyph := Label.new()
-		glyph.text = "+" if (k == 4 and items.size() > 5) else str(items[k].get("glyph", ""))
-		glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		glyph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		glyph.add_theme_font_size_override("font_size", 11)
-		glyph.add_theme_color_override("font_color", Color.WHITE)
-		glyph.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.05))
-		glyph.add_theme_constant_override("outline_size", 3)
-		glyph.set_anchors_preset(Control.PRESET_FULL_RECT)
-		dot.add_child(glyph)
-		landmark_row.add_child(dot)
-	_position_landmark_row()
+		style.set_corner_radius_all(2)
+		card.add_theme_stylebox_override("panel", style)
+		var art := TextureRect.new()
+		var icon_path: String = str(SpellData.SPELLS.get(spell, {}).get("icon", ""))
+		if icon_path != "" and ResourceLoader.exists(icon_path):
+			art.texture = load(icon_path)
+		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode = TextureRect.STRETCH_SCALE
+		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		art.set_anchors_preset(Control.PRESET_FULL_RECT)
+		art.offset_left = LANDMARK_FRAME
+		art.offset_top = LANDMARK_FRAME
+		art.offset_right = -LANDMARK_FRAME
+		art.offset_bottom = -LANDMARK_FRAME
+		card.add_child(art)
+		if k == shown - 1 and extra > 0:
+			var more := Label.new()
+			more.text = "+%d" % extra
+			more.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			more.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			more.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			more.add_theme_font_size_override("font_size", 11)
+			more.add_theme_color_override("font_color", Color.WHITE)
+			more.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.05))
+			more.add_theme_constant_override("outline_size", 4)
+			more.set_anchors_preset(Control.PRESET_FULL_RECT)
+			card.add_child(more)
+		piece_layer.add_child(card)
+		_landmark_cards.append(card)
+	_layout_landmark_cards()
+	# With a card in the corner, the price moves to the other end of its strip.
+	if price_label:
+		price_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if items.is_empty() else HORIZONTAL_ALIGNMENT_LEFT
+
+
+# Passing highlight (main.gd's _flash_pass_target): a bright frame and tint
+# over the tile that fades out over `seconds`.
+var _pass_flash: Panel = null
+var _pass_tween: Tween = null
+
+
+func flash_pass(color: Color, seconds: float) -> void:
+	if _pass_flash == null:
+		_pass_flash = Panel.new()
+		_pass_flash.name = "PassFlash"
+		_pass_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(color.r, color.g, color.b, 0.35)
+		style.border_color = color
+		style.set_border_width_all(5)
+		_pass_flash.add_theme_stylebox_override("panel", style)
+		add_child(_pass_flash)
+	_set_rect(_pass_flash, -3.0, -3.0, tile_size.x + 3.0, tile_size.y + 3.0)
+	move_child(_pass_flash, get_child_count() - 1)
+	if _pass_tween and _pass_tween.is_valid():
+		_pass_tween.kill()
+	_pass_flash.visible = true
+	_pass_flash.modulate.a = 1.0
+	_pass_tween = create_tween()
+	_pass_tween.tween_interval(seconds * 0.6)
+	_pass_tween.tween_property(_pass_flash, "modulate:a", 0.0, seconds * 0.4)
+	_pass_tween.tween_callback(func() -> void: _pass_flash.visible = false)
 
 
 func _position_target_outline() -> void:
@@ -338,7 +477,7 @@ func _on_click_area_gui_input(event: InputEvent) -> void:
 # nodes exist (the setters can fire before _ready during board generation);
 # _ready() calls it again once they do.
 func _apply_layout() -> void:
-	_position_landmark_row()
+	_position_piece_layer()
 	_position_pick_overlay()
 	var w: float = tile_size.x
 	var h: float = tile_size.y
@@ -410,12 +549,7 @@ func _position_color_banner() -> void:
 		_:  # right column -- strip down the left edge
 			_set_rect(banner, BORDER, BORDER, BORDER + BANNER_H, h - BORDER)
 
-	# House icon / count sit centred in the strip (banner-local coordinates).
-	var bw: float = banner.offset_right - banner.offset_left
-	var bh: float = banner.offset_bottom - banner.offset_top
-	for node in [house_icon, house_count_label]:
-		if node:
-			_set_rect(node, bw * 0.5 - 8.0, bh * 0.5 - 8.0, bw * 0.5 + 8.0, bh * 0.5 + 8.0)
+	# The houses on it are drawn by piece_layer (_layout_houses).
 
 
 # The price sits along the tile edge OPPOSITE the colour banner (its local
@@ -484,7 +618,7 @@ func _position_name_label() -> void:
 		return
 	var w: float = tile_size.x
 	var h: float = tile_size.y
-	var b: float = BORDER + BANNER_H       # colour-banner side inset
+	var b: float = _name_banner_inset()    # colour-banner side (+ 2nd house row)
 	var p: float = BORDER + PRICE_H        # price side inset
 	var area: Rect2
 	if is_corner:
@@ -535,11 +669,9 @@ func _update_banner() -> void:
 
 
 func _update_house_display() -> void:
-	if house_icon:
-		house_icon.visible = house_count > 0
-	if house_count_label:
-		house_count_label.visible = house_count > 0
-		house_count_label.text = str(house_count)
+	_layout_houses()
+	# A 4th / 5th house takes a row under the banner; the name moves down.
+	_position_name_label()
 
 
 # Positions the ownership banner just outside the tile edge that faces the
