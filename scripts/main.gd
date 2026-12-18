@@ -264,6 +264,7 @@ signal face_pick_chosen(value: int)
 @onready var admin_spells_button: Button = $UI/Panel/VBox/AdminRow/AdminSpellsButton
 @onready var buy_house_unmortgage_button: Button = $UI/Panel/VBox/BuyHouseUnmortgageButton
 @onready var sell_house_mortgage_button: Button = $UI/Panel/VBox/SellHouseMortgageButton
+@onready var undo_button: Button = $UI/Panel/VBox/UndoButton
 @onready var buy_house_mode_outline: Panel = $UI/Panel/VBox/BuyHouseUnmortgageButton/ModeOutline
 @onready var sell_house_mode_outline: Panel = $UI/Panel/VBox/SellHouseMortgageButton/ModeOutline
 @onready var declare_bankruptcy_button: Button = $UI/Panel/VBox/DeclareBankruptcyButton
@@ -399,6 +400,10 @@ var _pause_option: int = PAUSE_MANUAL
 # This machine's Wizard Vision setting (mirrors pause_settings_menu). The
 # roll-prediction arrow + landing-tile highlight; on by default.
 var _wizard_vision_enabled: bool = true
+# Master Plan / Fated Ending set the dice one step at a time before the roll
+# is in flight; while they do, Wizard Vision previews the move from the dice
+# known so far (_current_roll), redrawn after every change.
+var _dice_preview: bool = false
 # The board space currently lit up as the predicted landing tile, or -1.
 var _wv_landing_index: int = -1
 # Per player_id, host-authoritative. Local seats copy _pause_option; remote
@@ -492,7 +497,7 @@ const LANDMARK_GLYPHS: Dictionary = {
 func _update_wizard_vision() -> void:
 	if not wizard_vision_line:
 		return
-	if not _roll_in_flight or not _wizard_vision_enabled:
+	if not (_roll_in_flight or _dice_preview) or not _wizard_vision_enabled:
 		wizard_vision_line.hide_line()
 		_clear_wv_landing_highlight()
 		return
@@ -755,6 +760,10 @@ var _awaiting_buy_decision: bool = false
 var _pending_buy_property_name: String = ""
 # The space being offered (its card is shown in the buy prompt), or -1.
 var _pending_buy_space: int = -1
+# The buy prompt's exact wording and its ◀ ▶ position (x of y; ZERO = a
+# single property), so _reassert_buy_prompt_if_needed() reopens it as it was.
+var _pending_buy_text: String = ""
+var _pending_buy_nav: Vector2i = Vector2i.ZERO
 var _pending_buy_price: int = 0
 
 # Set while a trade is in progress. Trader1 is whoever clicked Trade (always
@@ -822,6 +831,8 @@ func _ready() -> void:
 	_spawn_players()
 	for p in players:
 		p.money_lost.connect(_on_player_money_lost)
+		p.money_changed.connect(_on_money_changed)
+	_build_panel_flash_rows()
 	_response_window_paused_by.resize(players.size())
 	_response_window_paused_by.fill(false)
 	current_player = _first_active_player()
@@ -831,6 +842,7 @@ func _ready() -> void:
 	admin_spells_button.pressed.connect(_on_admin_spells_pressed)
 	buy_house_unmortgage_button.pressed.connect(_on_buy_house_unmortgage_pressed)
 	sell_house_mortgage_button.pressed.connect(_on_sell_house_mortgage_pressed)
+	undo_button.pressed.connect(_on_undo_pressed)
 	declare_bankruptcy_button.pressed.connect(_on_declare_bankruptcy_pressed)
 	trade_button.pressed.connect(_on_trade_pressed)
 	offer_trade_button.pressed.connect(_on_offer_trade_pressed)
@@ -878,13 +890,14 @@ func _ready() -> void:
 			pause_settings_menu.unpause_player_requested.connect(_host_unpause_player)
 		else:
 			multiplayer.server_disconnected.connect(_on_host_gone)
+	_start_money_banner.call_deferred()
 	if GameState.online and not GameState.is_authority():
 		_net_request_initial_snapshot()
 		return
 	if not Saves.pending_load.is_empty():
 		# Continue: put the saved game back exactly as it was at the start
 		# of the saved turn (replaces the fresh setup above).
-		_restore_save(Saves.pending_load)
+		_money_banner_quiet(func() -> void: _restore_save(Saves.pending_load))
 		Saves.pending_load = {}
 	else:
 		if GameState.hero_mode:
@@ -924,6 +937,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.keycode == KEY_B and not buy_house_unmortgage_button.disabled:
 		_on_buy_house_unmortgage_pressed()
+		return
+	if event.keycode == KEY_U and not undo_button.disabled:
+		_on_undo_pressed()
 		return
 
 	# R presses Roll / End Turn and T opens a trade, like clicking them. Y / N
@@ -2061,6 +2077,8 @@ func _net_action_intent(action: String) -> void:
 			_on_buy_house_unmortgage_pressed()
 		"sell_house_mortgage":
 			_on_sell_house_mortgage_pressed()
+		"undo":
+			_on_undo_pressed()
 		"declare_bankruptcy":
 			_on_declare_bankruptcy_pressed()
 		"trade":
@@ -2571,6 +2589,7 @@ func _buy_house(index: int) -> void:
 		_toast("%s can't afford a house on %s ($%d)." % [_player_display_name(player.player_id), property_name, effective_cost])
 	else:
 		dice_label.text = ""
+		var undo_before: Dictionary = _undo_capture()
 		var final_cost: int = _apply_haggling_discount(player, house_cost)
 		player.money -= final_cost
 		space.house_count += 1
@@ -2579,6 +2598,7 @@ func _buy_house(index: int) -> void:
 		_log("%s built a house on %s for $%d (now %d %s)." % [PLAYER_NAMES[player.player_id], property_name, final_cost, space.house_count, house_word])
 		if not outland.is_empty():
 			_trigger_outland(outland, player)
+		_undo_push(player, "built a house on %s" % property_name, undo_before)
 		_update_player_panels()
 
 
@@ -2641,11 +2661,13 @@ func _sell_house(index: int) -> void:
 	elif space.house_count < _max_houses_in_group(color_name, player.player_id):
 		_toast("You must sell evenly -- other properties you own in the color set have more houses than %s." % property_name)
 	else:
+		var undo_before: Dictionary = _undo_capture()
 		space.house_count -= 1
 		player.money += sale_price
 		var house_word: String = "house" if space.house_count == 1 else "houses"
 		dice_label.text = "%s sold a house on %s for $%d (now %d %s)." % [_player_display_name(player.player_id), property_name, sale_price, space.house_count, house_word]
 		_log("%s sold a house on %s for $%d (now %d %s)." % [PLAYER_NAMES[player.player_id], property_name, sale_price, space.house_count, house_word])
+		_undo_push(player, "sold a house on %s" % property_name, undo_before)
 		_update_player_panels()
 
 
@@ -2692,10 +2714,12 @@ func _mortgage_property(index: int) -> void:
 	elif _max_houses_in_group(color_name, player.player_id) > 0:
 		_toast("You can't mortgage %s while another property you own in its color set has houses." % property_name)
 	else:
+		var undo_before: Dictionary = _undo_capture()
 		space.is_mortgaged = true
 		player.money += mortgage_value
 		dice_label.text = "%s mortgaged %s for $%d." % [_player_display_name(player.player_id), property_name, mortgage_value]
 		_log("%s mortgaged %s for $%d." % [PLAYER_NAMES[player.player_id], property_name, mortgage_value])
+		_undo_push(player, "mortgaged %s" % property_name, undo_before)
 		_update_player_panels()
 
 
@@ -2715,11 +2739,139 @@ func _unmortgage_property(index: int) -> void:
 	elif player.money < unmortgage_value:
 		_toast("%s can't afford to unmortgage %s ($%d)." % [_player_display_name(player.player_id), property_name, unmortgage_value])
 	else:
+		var undo_before: Dictionary = _undo_capture()
 		space.is_mortgaged = false
 		player.money -= unmortgage_value
 		dice_label.text = "%s unmortgaged %s for $%d." % [_player_display_name(player.player_id), property_name, unmortgage_value]
 		_log("%s unmortgaged %s for $%d." % [PLAYER_NAMES[player.player_id], property_name, unmortgage_value])
+		_undo_push(player, "unmortgaged %s" % property_name, undo_before)
 		_update_player_panels()
+
+
+# --- Undo ---------------------------------------------------------------
+#
+# Buying / selling houses and mortgaging / unmortgaging can be undone, one
+# step at a time, back to the start of the "undo window". The window ends --
+# _undo_clear() -- whenever anyone rolls (_perform_roll), a turn ends
+# (_advance_to_next_active_player) or a spell is cast (_finish_cast).
+#
+# Each of the four actions pushes {seat, label, before, after}: the game state
+# it can touch, captured just before and just after (_undo_capture). Undo
+# restores `before`, and only while the game still equals `after` -- so if
+# anything else changed since (a trade, buying a property, paying a debt,
+# rent...), the step can't be undone, rather than silently reversing that too.
+# (Debt status itself isn't compared: selling houses to afford a purchase and
+# then pressing Cancel purchase can still be undone -- no money moved.)
+# Computer players' actions aren't recorded.
+
+var _undo_stack: Array = []
+# Online client: what the host's snapshot says about the top undo step.
+var _net_undo_seat: int = -1
+var _net_undo_label: String = ""
+
+
+# Everything a house / mortgage action can change (money, houses, mortgages,
+# Haggling's discount, Outland Settlements' landmark and a discarded card),
+# plus enough else -- positions, ownership, jail, effects -- that any other
+# change since the action shows up as a mismatch.
+func _undo_capture() -> Dictionary:
+	var ps: Array = []
+	for p in players:
+		ps.append({
+			"money": p.money,
+			"hand": p.spell_hand.duplicate(),
+			"pending": p.pending_return_spells.duplicate(true),
+			"haggle_pct": p.haggling_discount_percent,
+			"haggle_bank": p.haggling_bank_bonus,
+			"space": p.current_space,
+			"jail": p.in_jail,
+			"owned": p.owned_property_indices.duplicate(),
+			"bankrupt": p.is_bankrupt,
+			"attunement": p.temp_attunement.duplicate(),
+		})
+	var sp: Array = []
+	for s in board.spaces:
+		sp.append([s.owner_id, s.house_count, s.is_mortgaged])
+	return {
+		"players": ps,
+		"spaces": sp,
+		"landmarks": _landmarks.duplicate(true),
+		"next_landmark_id": _next_landmark_id,
+		"ongoing": _ongoing.duplicate(true),
+		"deck": _spell_deck.duplicate(),
+		"free_parking": free_parking_amount,
+	}
+
+
+func _undo_push(player: Node2D, label: String, before: Dictionary) -> void:
+	if player.is_ai:
+		return
+	_undo_stack.append({"seat": player.player_id, "label": label, "before": before, "after": _undo_capture()})
+
+
+func _undo_clear() -> void:
+	_undo_stack.clear()
+
+
+# The seat that may undo right now, or -1: the top step's player, as long as
+# nothing has changed since it. (A client reads the host's answer from the
+# snapshot.)
+func _undo_available_for() -> int:
+	if GameState.online and not GameState.is_authority():
+		return _net_undo_seat
+	if _undo_stack.is_empty():
+		return -1
+	var top: Dictionary = _undo_stack.back()
+	if _undo_capture() != top["after"]:
+		return -1
+	return int(top["seat"])
+
+
+func _undo_top_label() -> String:
+	if GameState.online and not GameState.is_authority():
+		return _net_undo_label
+	return "" if _undo_stack.is_empty() else str(_undo_stack.back()["label"])
+
+
+func _on_undo_pressed() -> void:
+	if _tutorial_blocks("undo"):
+		return
+	if GameState.online and not GameState.is_authority():
+		_net_action_intent.rpc_id(1, "undo")
+		return
+	var seat: int = _undo_available_for()
+	if seat == -1 or seat != _acting_player_id():
+		_refresh_action_buttons()
+		return
+	var step: Dictionary = _undo_stack.pop_back()
+	_money_banner_quiet(func() -> void: _undo_restore(step["before"]))
+	dice_label.text = "%s undid: %s." % [_player_display_name(seat), step["label"]]
+	_log("%s undid: %s." % [PLAYER_NAMES[seat], step["label"]])
+	_update_player_panels()
+	_refresh_landmark_badges()
+	_refresh_action_buttons()
+
+
+func _undo_restore(st: Dictionary) -> void:
+	var ps: Array = st["players"]
+	for i in mini(ps.size(), players.size()):
+		var p: Node2D = players[i]
+		var d: Dictionary = ps[i]
+		p.money = int(d["money"])
+		p.spell_hand.assign(d["hand"])
+		p.pending_return_spells = (d["pending"] as Dictionary).duplicate(true)
+		p.haggling_discount_percent = int(d["haggle_pct"])
+		p.haggling_bank_bonus = bool(d["haggle_bank"])
+	var sp: Array = st["spaces"]
+	for i in mini(sp.size(), board.spaces.size()):
+		var s: Node2D = board.spaces[i]
+		s.owner_id = int(sp[i][0])
+		s.house_count = int(sp[i][1])
+		s.is_mortgaged = bool(sp[i][2])
+	_landmarks = (st["landmarks"] as Array).duplicate(true)
+	_next_landmark_id = int(st["next_landmark_id"])
+	_spell_deck.assign(st["deck"])
+	free_parking_amount = int(st["free_parking"])
 
 
 # Mortgages the AI's eligible properties (unmortgaged, and not blocked by
@@ -3310,6 +3462,7 @@ func _dice_are_doubles() -> bool:
 
 
 func _perform_roll(die1: int, die2: int) -> void:
+	_undo_clear()  # any roll ends the undo window
 	roll_button.disabled = true
 	admin_button.disabled = true
 	admin_properties_button.disabled = true
@@ -3324,22 +3477,27 @@ func _perform_roll(die1: int, die2: int) -> void:
 	# Master Plan / Fated Ending here, or Dodge / Veto during the response
 	# window, can make or break them. Whatever the dice show when the roll
 	# resolves decides the extra turn (and jail release).
+	# Both show the dice step by step (and Wizard Vision with them), so the
+	# finished roll then appears as it stands rather than tumbling again.
+	var dice_shown: bool = false
 	if player.master_plan_level > 0:
 		var planned: Vector2i = await _apply_master_plan(player, die1, die2)
 		die1 = planned.x
 		die2 = planned.y
+		dice_shown = true
 	if not player.fated_ending.is_empty():
 		var fated: Vector2i = await _apply_fated_ending(player, die1, die2)
 		die1 = fated.x
 		die2 = fated.y
+		dice_shown = true
 	var roll: int = die1 + die2
 	# Register the dice and start the tumble animation -- it runs for the
 	# first half of the response window, then settles on the real faces.
 	_die1 = die1
 	_die2 = die2
 	_roll_seq += 1
-	_dice_anim = [3, DICE_TUMBLE_SEC]
-	dice_roller.roll(die1, die2, DICE_TUMBLE_SEC)
+	_dice_anim = [0 if dice_shown else 3, DICE_TUMBLE_SEC]
+	dice_roller.roll(die1, die2, DICE_TUMBLE_SEC, 0 if dice_shown else 3)
 	dice_label.text = "%s rolled: %d + %d = %d" % [_player_display_name(current_player), die1, die2, roll]
 	_log("%s rolled %d + %d = %d." % [PLAYER_NAMES[current_player], die1, die2, roll])
 	var started_double: bool = _dice_are_doubles()
@@ -3386,6 +3544,7 @@ func _perform_roll(die1: int, die2: int) -> void:
 	_roll_cancelled = false
 	_jail_released_mid_roll = false
 	_current_roll = roll
+	_dice_preview = false
 	_roll_in_flight = true
 	# Tutorial: the "roll" step becomes "Quick! Press Space Bar!" as the window
 	# opens; the player must pause it within the window (see _unhandled_input).
@@ -3512,6 +3671,12 @@ var _rw_steps: int = 0
 var _rw_dice_end_msec: int = 0
 var _rw_start_msec: int = -1
 var _rw_done: bool = false
+# Passing highlights for the roll walk: what flashes, at which fraction of
+# the walk, and which have flashed this time round (see _pass_targets_for).
+var _rw_pass_targets: Array = []
+var _rw_pass_key: Array = []
+var _rw_pass_fracs: Array = []
+var _rw_flashed: Dictionary = {}
 
 
 # The piece only walks in the roll's own movement window: not while anyone's
@@ -3548,6 +3713,7 @@ func _update_roll_walk() -> void:
 		return
 	if _rw_start_msec == -1:
 		_rw_start_msec = now
+		_rw_flashed.clear()  # a walk that starts over flashes again
 	var walk_msec: float = _walk_seconds() * 1000.0
 	var t: float = 1.0 if walk_msec <= 0.0 else clampf(float(now - _rw_start_msec) / walk_msec, 0.0, 1.0)
 	_rw_done = t >= 1.0
@@ -3558,6 +3724,7 @@ func _update_roll_walk() -> void:
 		roller.position = start_spot
 		return
 	roller.position = _point_along(_roll_walk_route(roller, _rw_steps), t)
+	_flash_roll_walk_passes(roller, t)
 
 
 # The walk has finished and showed exactly this move.
@@ -3577,6 +3744,255 @@ func _roll_walk_route(player: Node2D, steps: int) -> PackedVector2Array:
 	return _wizard_vision_path(player, steps)
 
 
+# --- Player panel flashes -------------------------------------------------
+#
+# When a player gains or loses money or a property, it flashes on THAT
+# player's row in the Players panel for PANEL_FLASH_SEC: "+$200" / "gained
+# Park Place" in green, "-$8" / "lost Park Place" in red. Worked out from the
+# state itself rather than at each payment site: every money change is
+# collected as it happens (_on_money_changed -- kept separate, so passing Go
+# and paying rent in one move are "+$200" and "-$8", not "+$192"), and once a
+# frame each player's properties are compared with the last frame's
+# (_flush_panel_flashes). Online, every machine does the same from its own
+# copy of the game. Loading a save and Undo don't flash (_money_banner_quiet).
+
+const PANEL_FLASH_SEC: float = 3.0
+const PANEL_FLASH_MAX: int = 4
+const PANEL_FLASH_GAIN: Color = Color(0.36, 0.95, 0.46)
+const PANEL_FLASH_LOSS: Color = Color(1.0, 0.36, 0.33)
+# One per player row: a stack floating at the row's top-right corner, over
+# the row (its own layer in the row's frame), so flashes never push the
+# name, properties or cards around.
+var _panel_flash_rows: Array[VBoxContainer] = []
+# Each money change this frame, in order: [player id, delta].
+var _money_deltas: Array = []
+# Each player's properties as of the last flush.
+var _owned_seen: Array = []
+var _money_banner_on: bool = false
+
+
+func _build_panel_flash_rows() -> void:
+	for i in player_row_frames.size():
+		# A PanelContainer lays every child over the whole frame, so this layer
+		# sits on top of the row without taking any room in it.
+		var layer := Control.new()
+		layer.name = "FlashLayer"
+		layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		player_row_frames[i].add_child(layer)
+		var holder := VBoxContainer.new()
+		holder.name = "FlashStack"
+		holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		holder.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		holder.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		holder.offset_right = -14.0
+		holder.offset_top = 6.0
+		holder.add_theme_constant_override("separation", 4)
+		layer.add_child(holder)
+		_panel_flash_rows.append(holder)
+
+
+func _start_money_banner() -> void:
+	_money_deltas.clear()
+	_owned_seen = _owned_now()
+	_money_banner_on = true
+
+
+func _owned_now() -> Array:
+	var out: Array = []
+	for p in players:
+		out.append(p.owned_property_indices.duplicate())
+	return out
+
+
+func _on_money_changed(player_id: int, delta: int) -> void:
+	if _money_banner_on:
+		_money_deltas.append([player_id, delta])
+
+
+# Runs `body` without flashing the money / properties it moves (loading, Undo).
+func _money_banner_quiet(body: Callable) -> void:
+	_flush_panel_flashes()
+	var was: bool = _money_banner_on
+	_money_banner_on = false
+	body.call()
+	_money_deltas.clear()
+	_owned_seen = _owned_now()
+	_money_banner_on = was
+
+
+func _flush_panel_flashes() -> void:
+	if not _money_banner_on:
+		return
+	for e in _money_deltas:
+		var d: int = int(e[1])
+		_panel_flash(int(e[0]), ("+$%d" % d) if d > 0 else ("-$%d" % -d), d > 0)
+	_money_deltas.clear()
+	var now: Array = _owned_now()
+	for pid in mini(now.size(), _owned_seen.size()):
+		for idx in now[pid]:
+			if not (_owned_seen[pid] as Array).has(idx):
+				_panel_flash(pid, "gained %s" % _property_name(idx), true)
+		for idx in _owned_seen[pid]:
+			if not (now[pid] as Array).has(idx):
+				_panel_flash(pid, "lost %s" % _property_name(idx), false)
+	_owned_seen = now
+
+
+func _panel_flash(pid: int, text: String, gain: bool) -> void:
+	if pid < 0 or pid >= _panel_flash_rows.size():
+		return
+	var holder: VBoxContainer = _panel_flash_rows[pid]
+	while holder.get_child_count() >= PANEL_FLASH_MAX:
+		var oldest: Node = holder.get_child(0)
+		holder.remove_child(oldest)
+		oldest.queue_free()
+	var label := Label.new()
+	label.text = text
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	label.size_flags_horizontal = Control.SIZE_SHRINK_END
+	label.add_theme_font_size_override("font_size", 24)
+	label.add_theme_color_override("font_color", PANEL_FLASH_GAIN if gain else PANEL_FLASH_LOSS)
+	label.add_theme_color_override("font_outline_color", Color(0.04, 0.04, 0.05))
+	label.add_theme_constant_override("outline_size", 6)
+	# A dark pill behind it, so it reads over the cards it floats above.
+	var pill := StyleBoxFlat.new()
+	pill.bg_color = Color(0.06, 0.06, 0.08, 0.82)
+	pill.set_corner_radius_all(8)
+	pill.content_margin_left = 10
+	pill.content_margin_right = 10
+	pill.content_margin_top = 1
+	pill.content_margin_bottom = 2
+	label.add_theme_stylebox_override("normal", pill)
+	holder.add_child(label)
+	# Pop in, hold, fade out -- PANEL_FLASH_SEC in all.
+	label.modulate.a = 0.0
+	label.pivot_offset = label.get_combined_minimum_size() * 0.5
+	label.scale = Vector2(1.35, 1.35)
+	var tw: Tween = label.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(label, "modulate:a", 1.0, 0.12)
+	tw.tween_property(label, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.chain().tween_interval(PANEL_FLASH_SEC - 0.6)
+	tw.chain().tween_property(label, "modulate:a", 0.0, 0.45)
+	tw.chain().tween_callback(label.queue_free)
+
+
+# --- Passing highlights ---------------------------------------------------
+#
+# When a move triggers something by passing a tile or a player -- passing Go,
+# a Toll Road, Ensnaring Roots, a Pilgrimage property, a player Go For the
+# Kill catches -- that tile / player lights up for PASS_FLASH_SEC as the token
+# visibly goes by. The list is worked out before the move changes anything
+# (Ensnaring Roots are used up before the walk plays), then played against
+# the walk: the roll walk by how far along it the token is, a hop walk after
+# each hop. Online, the host sends its list with the walk so everyone sees it.
+
+const PASS_FLASH_SEC: float = 0.5
+const PASS_FLASH_COLOR: Color = Color(1.0, 0.84, 0.2)
+# The move about to happen (_move_player), for _move_and_land's hop walk.
+var _pending_pass_targets: Array = []
+
+
+# [[step, kind, id], ...]: kind 0 = a tile (id = space index), 1 = a player
+# (id = player id); step = how many spaces into the move it's passed.
+func _pass_targets_for(player: Node2D, roll: int) -> Array:
+	var out: Array = []
+	if roll <= 0:
+		return out
+	var roots: Array = []
+	var steps: int = _apply_pre_move_landmarks(player, roll, true, false, roots)
+	for h in roots:
+		out.append([int(h[0]), 0, int(h[1])])
+	var start: int = player.current_space
+	var siren: bool = _siren_roll and player.player_id == current_player
+	for k in range(1, steps + 1):
+		var idx: int = (start + k) % board.TOTAL_SPACES
+		if idx == 0 and not siren:
+			out.append([k, 0, 0])
+		for lm in _landmarks:
+			if lm["spell"] == "Toll Road" and int(lm["space"]) == idx and int(lm["owner"]) != player.player_id \
+					and not players[int(lm["owner"])].is_bankrupt:
+				out.append([k, 0, idx])
+				break
+		if k < steps and player.pilgrimage_spaces.has(idx) and board.spaces[idx].owner_id == -1:
+			out.append([k, 0, idx])
+		if player.go_for_the_kill_amount > 0:
+			for p in players:
+				if p != player and not p.is_bankrupt and p.current_space == idx:
+					out.append([k, 1, p.player_id])
+	return out
+
+
+func _flash_pass_target(target: Array) -> void:
+	var id: int = int(target[2])
+	if int(target[1]) == 0:
+		if id >= 0 and id < board.spaces.size() and board.spaces[id].has_method("flash_pass"):
+			board.spaces[id].flash_pass(PASS_FLASH_COLOR, PASS_FLASH_SEC)
+	elif id >= 0 and id < players.size():
+		_flash_player(players[id])
+
+
+# A passed player's token pulses: grows and brightens, then settles back.
+func _flash_player(p: Node2D) -> void:
+	if not p.has_meta("base_scale"):
+		p.set_meta("base_scale", p.scale)
+	var base: Vector2 = p.get_meta("base_scale")
+	if p.has_meta("pass_tween"):
+		var old: Tween = p.get_meta("pass_tween")
+		if old and old.is_valid():
+			old.kill()
+	p.scale = base * 1.45
+	p.modulate = Color(1.8, 1.7, 1.0)
+	var tw: Tween = create_tween().set_parallel(true)
+	tw.tween_property(p, "scale", base, PASS_FLASH_SEC).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(p, "modulate", Color.WHITE, PASS_FLASH_SEC)
+	p.set_meta("pass_tween", tw)
+
+
+# Roll walk: flash each target once the token has come that far along the
+# route (by distance, as _point_along() moves it).
+func _flash_roll_walk_passes(roller: Node2D, t: float) -> void:
+	var key: Array = [_rw_seq, roller.player_id, roller.current_space, _rw_steps]
+	if key != _rw_pass_key:
+		_rw_pass_key = key
+		_rw_flashed.clear()
+		if GameState.is_authority():
+			_rw_pass_targets = _pass_targets_for(roller, _current_roll)
+		_rw_pass_fracs = _step_fractions(roller, _rw_steps)
+	for i in _rw_pass_targets.size():
+		var step: int = int(_rw_pass_targets[i][0])
+		if _rw_flashed.has(i) or step < 1 or step > _rw_pass_fracs.size():
+			continue
+		if t + 0.0001 >= float(_rw_pass_fracs[step - 1]):
+			_rw_flashed[i] = true
+			_flash_pass_target(_rw_pass_targets[i])
+
+
+# For a walk of `steps` from where `player` stands: the fraction of the route
+# (by distance, laps pulled inward as in _wizard_vision_path) at which the
+# token reaches each step's tile.
+func _step_fractions(player: Node2D, steps: int) -> Array:
+	var marker: Vector2 = MARKER_OFFSETS[player.player_id]
+	var pts: Array[Vector2] = [board.get_space_center(player.current_space) + marker]
+	var at_step: Array[int] = []
+	for s in range(1, steps + 1):
+		var index: int = (player.current_space + s) % board.TOTAL_SPACES
+		var lap: int = (s - 1) / board.TOTAL_SPACES
+		pts.append(board.get_space_center(index) + marker + _wv_inward(index) * WV_LAP_OFFSET * lap)
+		at_step.append(pts.size() - 1)
+		if s % board.TOTAL_SPACES == 0 and s < steps:
+			pts.append(board.get_space_center(index) + marker + _wv_inward(index) * WV_LAP_OFFSET * (lap + 1))
+	var cum: Array[float] = [0.0]
+	for i in range(1, pts.size()):
+		cum.append(cum[i - 1] + pts[i - 1].distance_to(pts[i]))
+	var total: float = cum.back()
+	var out: Array = []
+	for idx in at_step:
+		out.append(1.0 if total <= 0.0 else cum[idx] / total)
+	return out
+
+
 func _snap_to_space(player: Node2D) -> void:
 	player.position = board.get_space_center(player.current_space) + MARKER_OFFSETS[player.player_id]
 
@@ -3584,13 +4000,13 @@ func _snap_to_space(player: Node2D) -> void:
 # Walks a player's piece forward `steps` spaces from `from_space`, hopping
 # space to space so the whole walk takes _walk_seconds(). (Only the
 # piece moves -- current_space is already set by the caller.)
-func _walk_player(player: Node2D, from_space: int, steps: int) -> void:
+func _walk_player(player: Node2D, from_space: int, steps: int, pass_targets: Array = []) -> void:
 	if steps <= 0:
 		player.position = board.get_space_center(player.current_space) + MARKER_OFFSETS[player.player_id]
 		return
 	# The host's per-frame snapshot (_process) carries this to clients.
-	_walks[player.player_id] = [from_space, steps]
-	await _animate_walk(player, from_space, steps)
+	_walks[player.player_id] = [from_space, steps, pass_targets.duplicate(true)]
+	await _animate_walk(player, from_space, steps, pass_targets)
 	_walks.erase(player.player_id)
 
 
@@ -3604,12 +4020,12 @@ var _client_tweens: Dictionary = {}
 
 func _client_apply_walk(player: Node2D, walk: Array) -> void:
 	var id: int = player.player_id
-	if walk.size() == 2:
+	if walk.size() >= 2:
 		if _client_walk_key.get(id, []) != walk:
 			if _client_tweens.has(id) and _client_tweens[id].is_valid():
 				_client_tweens[id].kill()
 			_client_walk_key[id] = walk.duplicate()
-			_client_tweens[id] = _walk_tween(player, int(walk[0]), int(walk[1]))
+			_client_tweens[id] = _walk_tween(player, int(walk[0]), int(walk[1]), walk[2] if walk.size() > 2 else [])
 		return
 	if _client_walk_key.has(id):
 		if _client_tweens.has(id) and _client_tweens[id].is_valid():
@@ -3619,14 +4035,14 @@ func _client_apply_walk(player: Node2D, walk: Array) -> void:
 	player.position = board.get_space_center(player.current_space) + MARKER_OFFSETS[id]
 
 
-func _animate_walk(player: Node2D, from_space: int, steps: int) -> void:
-	var tween: Tween = _walk_tween(player, from_space, steps)
+func _animate_walk(player: Node2D, from_space: int, steps: int, pass_targets: Array = []) -> void:
+	var tween: Tween = _walk_tween(player, from_space, steps, pass_targets)
 	await tween.finished
 	player.position = board.get_space_center(player.current_space) + MARKER_OFFSETS[player.player_id]
 
 
 # The hop-by-hop tween for a walk (_walk_seconds() in all), started now.
-func _walk_tween(player: Node2D, from_space: int, steps: int) -> Tween:
+func _walk_tween(player: Node2D, from_space: int, steps: int, pass_targets: Array = []) -> Tween:
 	var offset: Vector2 = MARKER_OFFSETS[player.player_id]
 	var hop: float = maxf(0.0, _walk_seconds()) / float(steps)
 	var tween: Tween = create_tween()
@@ -3636,6 +4052,10 @@ func _walk_tween(player: Node2D, from_space: int, steps: int) -> Tween:
 		var space: int = (from_space + i) % board.TOTAL_SPACES
 		tween.tween_property(player, "position", board.get_space_center(space) + offset, hop) \
 			.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		# Reached step i: light up whatever is passed there.
+		for target in pass_targets:
+			if int(target[0]) == i:
+				tween.tween_callback(_flash_pass_target.bind(target))
 	return tween
 
 
@@ -3650,6 +4070,9 @@ func _move_player(player: Node2D, roll: int) -> bool:
 	if player.player_id == current_player and _roll_teleport_to >= 0:
 		teleport_to = _roll_teleport_to
 		_roll_teleport_to = -1
+	# What this move will light up as the token passes it -- worked out now,
+	# before Ensnaring Roots (used up just below) or anything else changes.
+	_pending_pass_targets = _pass_targets_for(player, roll)
 	# Ensnaring Roots cut the roll before anything moves; a Stabilized
 	# Portal where the dice end sets a teleport (unless a spell's teleport
 	# already takes them elsewhere).
@@ -3719,7 +4142,9 @@ func _move_and_land(player: Node2D, roll: int, teleport_to: int = -1) -> bool:
 		_rw_player = -1
 		player.position = board.get_space_center(player.current_space) + MARKER_OFFSETS[player.player_id]
 	else:
-		await _walk_player(player, from_space, roll)
+		var targets: Array = _pending_pass_targets
+		_pending_pass_targets = []
+		await _walk_player(player, from_space, roll, targets)
 	if _returning_to_menu or not is_inside_tree():
 		return true
 	if teleport_to >= 0 and teleport_to != player.current_space:
@@ -4301,6 +4726,10 @@ func _refresh_action_buttons() -> void:
 	admin_spells_button.disabled = limited_to_selling or lock or host_only or house_mode
 	buy_house_unmortgage_button.disabled = limited_to_selling or lock
 	sell_house_mortgage_button.disabled = lock
+	# Undo: the latest house / mortgage change is the acting seat's own and
+	# nothing else has happened since (see _undo_available_for()).
+	undo_button.disabled = lock or _tutorial_active or _undo_available_for() != _acting_player_id()
+	undo_button.tooltip_text = "" if undo_button.disabled else "Undo: %s" % _undo_top_label()
 	trade_button.disabled = _awaiting_buy_decision or lock or house_mode
 
 	buy_house_mode_outline.visible = _buying_house_or_unmortgaging and not not_my_seat
@@ -4953,21 +5382,34 @@ func _ask_buy_property(property_name: String, price: int, space_index: int = -1)
 	# about this buy decision.
 	if _tutorial_active and _tutorial_expected_action == "roll_move":
 		_tutorial_advance()
+	var choice: String = await _ask_buy_property_choice(players[current_player], "Buy %s for $%d?" % [property_name, price], price, space_index)
+	return choice == "yes"
+
+
+# The buy prompt itself, shared by landing on a property and by spells that
+# offer properties (see _offer_property_group): the property's card with Yes
+# / No, Sell Houses / Mortgage usable meanwhile, and -- for a "Yes" the buyer
+# can't afford -- Raise Money, whose Cancel comes back to this same prompt.
+# `nav` (x of y) adds ◀ ▶ arrows for browsing a group. Returns "yes" (they
+# want it and now have the money), "no", or -- browsing -- "prev" / "next".
+func _ask_buy_property_choice(player: Node2D, text: String, price: int, space_index: int, nav: Vector2i = Vector2i.ZERO) -> String:
 	_awaiting_buy_decision = true
-	_pending_buy_property_name = property_name
+	_pending_buy_property_name = _property_name(space_index) if space_index >= 0 else ""
 	_pending_buy_price = price
 	_pending_buy_space = space_index
+	_pending_buy_text = text
+	_pending_buy_nav = nav
 	_refresh_action_buttons()
 	confirm_prompt.suppress_auto_decline = true
-	var player: Node2D = players[current_player]
-	var result: bool = false
+	var result: String = "no"
 	while true:
-		_cf_open("Buy %s for $%d?" % [property_name, price], space_index)
-		var yes: bool = await _cf_result()
-		if not yes:
+		_cf_open(text, space_index, nav)
+		var choice: String = await _cf_choice()
+		if choice != "yes":
+			result = choice
 			break
 		if player.money >= price:
-			result = true
+			result = "yes"
 			break
 		# Said yes but can't afford it -- raise the money, or Cancel back here.
 		_awaiting_buy_decision = false
@@ -4975,20 +5417,81 @@ func _ask_buy_property(property_name: String, price: int, space_index: int = -1)
 		_awaiting_buy_decision = true
 		_refresh_action_buttons()
 		if outcome == "paid" and player.money >= price:
-			result = true
+			result = "yes"
 			break
 		# "cancelled" (or somehow still short) -- loop back to the buy prompt.
 	confirm_prompt.suppress_auto_decline = false
 	_awaiting_buy_decision = false
+	_pending_buy_nav = Vector2i.ZERO
 	_refresh_action_buttons()
 	return result
+
+
+# Several properties on offer at once (Unclaimed Wilderness, Pilgrimage):
+# one buy prompt at a time, with ◀ ▶ to browse the group in any order.
+# Buying or declining one takes it out of the group; once one is left it's a
+# plain buy prompt, exactly like landing on it. `text_for(space, price)`
+# words each prompt; `buy(space, price)` (awaited) makes the purchase once
+# the buyer has said yes and has the money. A Computer player is asked about
+# each in turn instead, as before.
+func _offer_property_group(buyer: Node2D, spaces: Array[int], text_for: Callable, buy: Callable, pass_note: String = "") -> void:
+	var group: Array[int] = []
+	for sp in spaces:
+		if board.spaces[sp].owner_id == -1 and not group.has(sp):
+			group.append(sp)
+	_prompt_slot = buyer.player_id
+	var ai: bool = _prompt_is_ai()
+	_prompt_slot = -1
+	if ai:
+		for sp in group:
+			if buyer.is_bankrupt or _returning_to_menu:
+				return
+			if board.spaces[sp].owner_id != -1:
+				continue
+			var price: int = int(board.get_space_info(sp).get("price", 0))
+			_prompt_slot = buyer.player_id
+			_cf_open(str(text_for.call(sp, price)), sp)
+			var yes: bool = await _cf_result()
+			_prompt_slot = -1
+			if yes:
+				await buy.call(sp, price)
+			elif pass_note != "":
+				_log(pass_note % [PLAYER_NAMES[buyer.player_id], _property_name(sp)])
+		return
+	var k: int = 0
+	while true:
+		if buyer.is_bankrupt or _returning_to_menu:
+			return
+		# Anything bought out from under the group meanwhile drops out of it.
+		group = group.filter(func(sp: int) -> bool: return board.spaces[sp].owner_id == -1)
+		if group.is_empty():
+			return
+		k = posmod(k, group.size())
+		var space_index: int = group[k]
+		var price: int = int(board.get_space_info(space_index).get("price", 0))
+		var nav: Vector2i = Vector2i(k + 1, group.size()) if group.size() > 1 else Vector2i.ZERO
+		_prompt_slot = buyer.player_id
+		var choice: String = await _ask_buy_property_choice(buyer, str(text_for.call(space_index, price)), price, space_index, nav)
+		_prompt_slot = -1
+		match choice:
+			"prev":
+				k -= 1
+			"next":
+				k += 1
+			"yes":
+				await buy.call(space_index, price)
+				group.erase(space_index)
+			_:
+				if pass_note != "":
+					_log(pass_note % [PLAYER_NAMES[buyer.player_id], _property_name(space_index)])
+				group.erase(space_index)
 
 
 func _reassert_buy_prompt_if_needed() -> void:
 	# Only meaningful for a prompt shown locally -- a buy decision routed to a
 	# remote player lives on their screen, not behind a host board click.
 	if _awaiting_buy_decision and _prompt_is_local() and not confirm_prompt.visible:
-		_cf_open("Buy %s for $%d?" % [_pending_buy_property_name, _pending_buy_price], _pending_buy_space)
+		_cf_open(_pending_buy_text, _pending_buy_space, _pending_buy_nav)
 
 
 # Completes a spell-driven property purchase (Promised Land, The Cult of
@@ -5690,12 +6193,14 @@ func _spell_extra_validation(caster: Node2D, spell_name: String, level: int) -> 
 				return "There are no unowned properties left."
 		"Bribe the Guards":
 			var any_eligible: bool = false
+			# Level 2 can also target someone already in jail -- it adds to
+			# their sentence (the jail rule in _send_to_jail).
 			for p in players:
-				if not p.is_bankrupt and p.in_jail == (level == 1):
+				if not p.is_bankrupt and (p.in_jail or level != 1):
 					any_eligible = true
 					break
 			if not any_eligible:
-				return "Nobody is in jail." if level == 1 else "Everyone is already in jail."
+				return "Nobody is in jail."
 		"Penance":
 			if _jailed_opponent_ids(caster).is_empty():
 				return "None of %s's opponents are in jail." % who
@@ -5935,6 +6440,7 @@ func _prepare_spell_cast(caster: Node2D, hand_index: int, spell_name: String, le
 # onto the stack, and opens (or, if one's already running, just extends and
 # re-arms) the response window for it -- see _ensure_response_window().
 func _finish_cast(caster: Node2D, spell_name: String, level: int, resolve: Callable) -> void:
+	_undo_clear()  # any spell cast ends the undo window
 	_spell_remove_first(caster, spell_name)
 	_seat_spells_cast[caster.player_id] += 1
 	var stack_id: int = _next_stack_id
@@ -6497,7 +7003,8 @@ func _prepare_promised_land(caster: Node2D, level: int) -> Callable:
 				return Callable()
 
 	var price: int = board.get_space_info(space_index).get("price", 0)
-	_cf_open("Promised Land: buy %s for $%d?" % [_property_name(space_index), price])
+	# The normal buy prompt: the property's card, buy or decline.
+	_cf_open("Promised Land: buy %s for $%d?" % [_property_name(space_index), price], space_index)
 	var yes: bool = await _cf_result()
 	if not yes:
 		return Callable()
@@ -7157,9 +7664,13 @@ func _prepare_annexation(caster: Node2D, level: int) -> Callable:
 	var target_space_index: int = await _pick_space("Annexation: choose an opponent's property without houses to buy.", entries)
 	if target_space_index == -1:
 		return Callable()
-	_spell_target_property(target_space_index)
 	var target_owner_id: int = board.spaces[target_space_index].owner_id
 	var target_price: int = board.get_space_info(target_space_index).get("price", 0)
+	# Then the normal buy prompt: its card, buy or decline (decline = no cast).
+	_cf_open("Annexation: buy %s from %s for $%d?" % [_property_name(target_space_index), PLAYER_NAMES[target_owner_id], target_price], target_space_index)
+	if not await _cf_result():
+		return Callable()
+	_spell_target_property(target_space_index)
 	return _resolve_annexation.bind(caster, level, target_space_index, target_owner_id, target_price)
 
 
@@ -7583,19 +8094,20 @@ func _release_from_jail(player: Node2D) -> void:
 
 
 # A spell sending `player` to jail (Bribe the Guards L2, Cramped Cell,
-# Knockout Punch). Someone already in jail stays put -- their sentence isn't
-# restarted, and nothing else happens. Going to jail never ends anyone's
+# Knockout Punch). Someone already in jail stays put and their sentence grows
+# by `turns` (see _send_to_jail). Going to jail never ends anyone's
 # turn: jailing whoever's roll is in flight only cancels that roll (see
 # _roll_cancelled in _perform_roll()), and they carry on with the rest of
 # their turn from Jail. Jailed before rolling, they still roll -- as a jail
 # roll.
-func _spell_send_to_jail(player: Node2D, source: String) -> void:
+func _spell_send_to_jail(player: Node2D, source: String, turns: int = JAIL_SENTENCE_TURNS) -> void:
 	if player.is_bankrupt:
 		return
 	if player.in_jail:
-		_log("%s is already in Jail, so %s doesn't move them." % [PLAYER_NAMES[player.player_id], source])
+		_send_to_jail(player, turns)
+		_update_player_panels()
 		return
-	_send_to_jail(player)
+	_send_to_jail(player, turns)
 	if player.player_id == current_player and _roll_in_flight:
 		_roll_cancelled = true
 		_log("%s's roll is cancelled." % PLAYER_NAMES[player.player_id])
@@ -7808,35 +8320,23 @@ func _resolve_unclaimed_wilderness(caster: Node2D, level: int, count: int) -> vo
 	if revealed.is_empty():
 		_log("%s's Unclaimed Wilderness (Level %d) fizzles -- there are no unowned properties left." % [PLAYER_NAMES[caster.player_id], level])
 		return
-	# Every option, with its price, goes in the log -- and in each prompt --
-	# before the first decision, so the caster can plan the whole spend
-	# (and raise money for it: a purchase they can't cover opens Raise Money).
+	# Every option, with its price, goes in the log before the first decision.
 	var options: Array[String] = []
 	for i in revealed:
 		options.append("%s ($%d)" % [_property_name(i), int(board.get_space_info(i).get("price", 0))])
 	_log("%s's Unclaimed Wilderness (Level %d) reveals: %s." % [PLAYER_NAMES[caster.player_id], level, ", ".join(options)])
-	for k in revealed.size():
-		var space_index: int = revealed[k]
-		if caster.is_bankrupt or _returning_to_menu:
-			return
-		if board.spaces[space_index].owner_id != -1:
-			continue
-		var price: int = int(board.get_space_info(space_index).get("price", 0))
-		var revealed_note: String = ""
-		if revealed.size() > 1:
-			revealed_note = "\nRevealed: %s (%d of %d)" % [", ".join(options), k + 1, revealed.size()]
-		_prompt_slot = caster.player_id
-		_cf_open("Unclaimed Wilderness: buy %s for $%d? (The money goes to Free Parking.)%s" % [_property_name(space_index), price, revealed_note])
-		var yes: bool = await _cf_result()
-		_prompt_slot = -1
-		if not yes:
-			_log("%s passes on %s." % [PLAYER_NAMES[caster.player_id], _property_name(space_index)])
-			continue
-		if await _buy_property_via_spell(caster, space_index, price, -1):
-			free_parking_amount += price
-			_note_ownership(space_index)
-			_log("%s bought %s for $%d, paid into Free Parking." % [PLAYER_NAMES[caster.player_id], _property_name(space_index), price])
-			_update_player_panels()
+	# One buy prompt at a time, ◀ ▶ to browse them in any order (see
+	# _offer_property_group); a purchase they can't cover opens Raise Money.
+	await _offer_property_group(caster, revealed,
+		func(sp: int, price: int) -> String:
+			return "Unclaimed Wilderness: buy %s for $%d? (The money goes to Free Parking.)" % [_property_name(sp), price],
+		func(sp: int, price: int) -> void:
+			if await _buy_property_via_spell(caster, sp, price, -1):
+				free_parking_amount += price
+				_note_ownership(sp)
+				_log("%s bought %s for $%d, paid into Free Parking." % [PLAYER_NAMES[caster.player_id], _property_name(sp), price])
+				_update_player_panels(),
+		"%s passes on %s.")
 
 
 func _prepare_spiteful_destruction(caster: Node2D, level: int) -> Callable:
@@ -7881,9 +8381,13 @@ func _prepare_bribe_the_guards(caster: Node2D, level: int) -> Callable:
 	var entries: Array = []
 	for i in players.size():
 		var p: Node2D = players[i]
-		if p.is_bankrupt or p.in_jail != want_jailed or not _can_target_player(caster, i):
+		# Level 1 frees a jailed player; Level 2 jails anyone (someone already
+		# there gets 3 more turns -- see _send_to_jail).
+		if p.is_bankrupt or (want_jailed and not p.in_jail) or not _can_target_player(caster, i):
 			continue
 		var label: String = PLAYER_NAMES[i] + (" (you)" if i == caster.player_id else "")
+		if not want_jailed and p.in_jail:
+			label += " (in Jail: +%d turns)" % JAIL_SENTENCE_TURNS
 		entries.append({"index": i, "name": label, "color": PLAYER_COLORS[i]})
 	if entries.is_empty():
 		return Callable()
@@ -7917,13 +8421,11 @@ func _resolve_bribe_the_guards(caster: Node2D, level: int, target_index: int) ->
 	_update_player_panels()
 
 
-# Cramped Cell (Slow): jails an opponent and attaches a per-turn payment to
-# their stay -- see _charge_cramped_cell() / _begin_turn(). Casting it on
-# someone already in jail just attaches the payment.
 # Cramped Cell (Slow): any player -- the caster included -- goes to jail
 # for the card's number of turns, and owes the caster a payment at the start
-# of each of their turns while there. On someone already in jail it extends
-# their sentence to that length (never shortens it) and adds the payment.
+# of each of their turns while there. On someone already in jail it adds that
+# many turns to their sentence (the jail rule in _send_to_jail) and adds the
+# payment.
 func _prepare_cramped_cell(caster: Node2D, level: int) -> Callable:
 	var entries: Array = []
 	for i in players.size():
@@ -7949,14 +8451,9 @@ func _resolve_cramped_cell(caster: Node2D, level: int, target_index: int, amount
 	if target.is_bankrupt:
 		_log("%s's Cramped Cell (Level %d) fizzles -- %s is out of the game." % [PLAYER_NAMES[caster.player_id], level, PLAYER_NAMES[target_index]])
 		return
-	if not target.in_jail:
-		_spell_send_to_jail(target, "Cramped Cell")
-		# A fresh sentence is exactly the card's length (2 / 4 / 8 turns),
-		# not the normal 3 that _send_to_jail() starts them on.
-		target.jail_turns_left = turns
-	else:
-		# Already in jail: never shortens what they have left.
-		target.jail_turns_left = maxi(target.jail_turns_left, turns)
+	# A fresh sentence is the card's length (2 / 4 / 8 turns); someone
+	# already in jail gets that many more (see _send_to_jail).
+	_spell_send_to_jail(target, "Cramped Cell", turns)
 	# Paying yourself is a no-op, so a self-cast just jails you.
 	if target_index != caster.player_id:
 		target.cramped_cell_debts.append({"creditor": caster.player_id, "amount": amount})
@@ -8166,17 +8663,30 @@ func _pick_property_space(caster: Node2D, prompt: String, filter: Callable) -> i
 # A dice-face picker (1-6) for Master Plan, routed to whoever _prompt_slot
 # names: six clickable die faces under the prompt banner. Can't be
 # cancelled.
-func _pick_die_value(prompt: String, _color: Color = Color.WHITE) -> int:
+# `which`: the die (1 or 2) to choose a face for -- from a dropdown on that
+# die (dice_roller.start_face_dropdown). 0: the old row of faces.
+func _pick_die_value(prompt: String, _color: Color = Color.WHITE, which: int = 0) -> int:
 	var v: int
 	if _prompt_is_ai():
 		_ai_prompt_open("face", {"text": prompt})
 		v = int(_ai_prompt_take())
 	elif _prompt_is_local():
-		v = await _face_pick_local(prompt)
+		if which != 0:
+			v = await _face_dropdown_local(prompt, which)
+		else:
+			v = await _face_pick_local(prompt)
 	else:
-		_net_open_remote("face", {"text": prompt})
+		_net_open_remote("face", {"text": prompt, "die": which})
 		v = int(await _net_await_reply())
 	return clampi(v, 1, 6)
+
+
+func _face_dropdown_local(text: String, which: int) -> int:
+	_show_pick_banner(text, false)
+	dice_roller.start_face_dropdown(which)
+	var got: Array = await dice_roller.face_chosen
+	_hide_pick_banner()
+	return int(got[1])
 
 
 func _face_pick_local(text: String) -> int:
@@ -8548,7 +9058,7 @@ func _landmark_label(lm: Dictionary) -> String:
 # redirects the landing forward to its named property; a chain is followed,
 # but no portal fires twice in one move). Returns the adjusted roll.
 # `simulate`: just predict it (Wizard Vision) -- no logging, nothing used up.
-func _apply_pre_move_landmarks(player: Node2D, roll: int, simulate: bool = false, portals: bool = true) -> int:
+func _apply_pre_move_landmarks(player: Node2D, roll: int, simulate: bool = false, portals: bool = true, roots_hits: Array = []) -> int:
 	_landmark_teleport_to = -1
 	if _landmarks.is_empty() or roll <= 0:
 		return roll
@@ -8579,6 +9089,7 @@ func _apply_pre_move_landmarks(player: Node2D, roll: int, simulate: bool = false
 			break
 		var penalty: int = int(_lvl("Ensnaring Roots", int(hit["level"]), "roll_penalty", 0))
 		travelled += hit_dist
+		roots_hits.append([travelled, int(hit["space"])])
 		remaining = maxi(0, remaining - hit_dist - penalty)
 		sprung.append(int(hit["id"]))
 		if not simulate:
@@ -8673,24 +9184,19 @@ func _process_passing_effects(player: Node2D, start: int, roll: int) -> bool:
 	return player.is_bankrupt
 
 
-# Pilgrimage: offers each queued property (passed this move) one at a time,
-# in the order passed. Returns true if the player went bankrupt paying.
+# Pilgrimage: offers the queued properties (passed this move) -- one buy
+# prompt at a time, ◀ ▶ to browse them in any order when there are several
+# (see _offer_property_group). Returns true if the player went bankrupt paying.
 func _offer_pilgrimage_queue(player: Node2D) -> bool:
-	while not _pilgrimage_queue.is_empty():
-		var space_index: int = _pilgrimage_queue.pop_front()
-		if board.spaces[space_index].owner_id != -1:
-			continue
-		var price: int = int(board.get_space_info(space_index).get("price", 0))
-		_prompt_slot = player.player_id
-		_cf_open("Pilgrimage: you passed %s. Buy it for $%d?" % [_property_name(space_index), price])
-		var yes: bool = await _cf_result()
-		_prompt_slot = -1
-		if yes and await _buy_property_via_spell(player, space_index, price, -1):
-			_log("%s bought %s on their Pilgrimage." % [PLAYER_NAMES[player.player_id], _property_name(space_index)])
-		if player.is_bankrupt:
-			_pilgrimage_queue.clear()
-			return true
-	return false
+	var queued: Array[int] = _pilgrimage_queue.duplicate()
+	_pilgrimage_queue.clear()
+	await _offer_property_group(player, queued,
+		func(sp: int, price: int) -> String:
+			return "Pilgrimage: you passed %s. Buy it for $%d?" % [_property_name(sp), price],
+		func(sp: int, price: int) -> void:
+			if await _buy_property_via_spell(player, sp, price, -1):
+				_log("%s bought %s on their Pilgrimage." % [PLAYER_NAMES[player.player_id], _property_name(sp)]))
+	return player.is_bankrupt
 
 
 # After the normal landing has resolved: the landmarks on the space just
@@ -8912,22 +9418,58 @@ func _resolve_master_plan(caster: Node2D, level: int) -> void:
 
 # At the top of _perform_roll(): replaces the dice the Roll button produced
 # (die1, die2) per the Master Plan level. Returns the dice to use.
+# Master Plan, on the dice themselves (a "?" until each is decided), with
+# Wizard Vision redrawn after every step:
+#   L1 -- choose die 1 from its dropdown, then die 2 is rolled;
+#   L2 -- die 1 is rolled, then choose die 2 from its dropdown;
+#   L3 -- choose die 1, then die 2, from their dropdowns.
 func _apply_master_plan(player: Node2D, die1: int, die2: int) -> Vector2i:
 	var level: int = player.master_plan_level
 	player.master_plan_level = 0
 	var color: Color = PLAYER_COLORS[player.player_id]
+	var unknown: int = dice_roller.UNKNOWN
+	await _show_dice_step(player, unknown, unknown, 0, 0.0)
 	_prompt_slot = player.player_id
 	match level:
 		1:
-			die1 = await _pick_die_value("Master Plan: set one die to...", color)
+			die1 = await _pick_die_value("Master Plan: click the first die and choose its face.", color, 1)
+			await _show_dice_step(player, die1, unknown, 0, 0.0)
+			await _show_dice_step(player, die1, die2, 2, DIE_REROLL_SEC)
 		2:
-			die2 = await _pick_die_value("Master Plan: you rolled a %d. Set the other die to..." % die1, color)
+			await _show_dice_step(player, die1, unknown, 1, DIE_REROLL_SEC)
+			die2 = await _pick_die_value("Master Plan: you rolled a %d. Click the second die and choose its face." % die1, color, 2)
+			await _show_dice_step(player, die1, die2, 0, 0.0)
 		3:
-			die1 = await _pick_die_value("Master Plan: set the first die to...", color)
-			die2 = await _pick_die_value("Master Plan: set the second die to...", color)
+			die1 = await _pick_die_value("Master Plan: click the first die and choose its face.", color, 1)
+			await _show_dice_step(player, die1, unknown, 0, 0.0)
+			die2 = await _pick_die_value("Master Plan: now click the second die and choose its face.", color, 2)
+			await _show_dice_step(player, die1, die2, 0, 0.0)
 	_prompt_slot = -1
 	_log("%s's Master Plan sets the dice to %d + %d." % [PLAYER_NAMES[player.player_id], die1, die2])
 	return Vector2i(die1, die2)
+
+
+# Shows the dice as they stand mid-way through Master Plan / Fated Ending --
+# `mask` tumbles those dice for `seconds` first (1 = die 1, 2 = die 2) --
+# and previews the move on Wizard Vision from what's known so far.
+func _show_dice_step(player: Node2D, d1: int, d2: int, mask: int, seconds: float) -> void:
+	_set_roll_dice(d1, d2, mask, maxf(seconds, 0.05))
+	if mask == 0:
+		dice_roller.finish_now()
+	_dice_preview = true
+	_current_roll = _preview_roll(player, d1, d2)  # setter redraws Wizard Vision
+	if seconds > 0.0:
+		await get_tree().create_timer(seconds + 0.15).timeout
+
+
+# The move the dice as they stand would make (an undecided die counts 0),
+# with the "before rolling" changes _perform_roll applies next: Unstable
+# Portal's multiplier, Hasty Exit's bonus, Lethargy.
+func _preview_roll(player: Node2D, d1: int, d2: int) -> int:
+	var r: int = maxi(d1, 0) + maxi(d2, 0)
+	r *= player.next_roll_multiplier
+	r += player.next_roll_bonus
+	return maxi(0, r - _lethargy_penalty(player))
 
 
 func _prepare_pilgrimage(caster: Node2D, level: int) -> Callable:
@@ -9090,28 +9632,34 @@ func _resolve_fated_ending(caster: Node2D, level: int, target_index: int) -> voi
 # At the top of _perform_roll() on the fated player's next roll. Level 1:
 # only one die is rolled (no doubles possible). Level 2: the caster picks a
 # die to zero -- the roll still counts as doubles if the original dice were.
+# Fated Ending: the roll is shown (Wizard Vision with it), then one die drops
+# to 0 -- at random (L1), or the caster's pick (L2) -- and Wizard Vision
+# updates again.
 func _apply_fated_ending(player: Node2D, die1: int, die2: int) -> Vector2i:
 	var fe: Dictionary = player.fated_ending
 	player.fated_ending = {}
 	# Drop the "Fated Ending" chip now that it's being used up.
 	_update_player_panels()
 	var caster_id: int = int(fe.get("caster", -1))
+	# The roll as rolled, before fate steps in. (After Master Plan the dice
+	# are already showing these faces -- nothing to tumble.)
+	var already: bool = _die1 == die1 and _die2 == die2 and _dice_preview
+	await _show_dice_step(player, die1, die2, 0 if already else 3, 0.0 if already else DICE_TUMBLE_SEC * 0.6)
+	var zero_first: bool
 	if int(fe.get("level", 1)) == 1:
-		# Both dice are rolled; fate picks one at random to land on 0.
-		var zero_die: int = randi_range(1, 2)
+		# Fate picks one at random to land on 0.
+		zero_first = randi_range(1, 2) == 1
 		_log("Fated Ending: one of %s's dice lands on 0." % PLAYER_NAMES[player.player_id])
-		return Vector2i(0, die2) if zero_die == 1 else Vector2i(die1, 0)
-	var zero_first: bool = die1 >= die2
-	if caster_id >= 0 and caster_id < players.size() and not players[caster_id].is_bankrupt and not players[caster_id].is_ai:
-		# Show the dice as rolled so the caster can click one (online clients
-		# get them through the state sync, like any dice change).
-		_set_roll_dice(die1, die2)
-		dice_roller.finish_now()
-		_prompt_slot = caster_id
-		zero_first = (await _pick_die("%s's Fated Ending: %s rolled %d + %d. %s, click a die to set to 0." % [PLAYER_NAMES[caster_id], PLAYER_NAMES[player.player_id], die1, die2, PLAYER_NAMES[caster_id]])) != 2
-		_prompt_slot = -1
-	_log("Fated Ending: %s sets %s's %s die to 0." % [PLAYER_NAMES[caster_id] if caster_id >= 0 else "Fate", PLAYER_NAMES[player.player_id], "first" if zero_first else "second"])
-	return Vector2i(0, die2) if zero_first else Vector2i(die1, 0)
+	else:
+		zero_first = die1 >= die2
+		if caster_id >= 0 and caster_id < players.size() and not players[caster_id].is_bankrupt and not players[caster_id].is_ai:
+			_prompt_slot = caster_id
+			zero_first = (await _pick_die("%s's Fated Ending: %s rolled %d + %d. %s, click a die to set to 0." % [PLAYER_NAMES[caster_id], PLAYER_NAMES[player.player_id], die1, die2, PLAYER_NAMES[caster_id]])) != 2
+			_prompt_slot = -1
+		_log("Fated Ending: %s sets %s's %s die to 0." % [PLAYER_NAMES[caster_id] if caster_id >= 0 else "Fate", PLAYER_NAMES[player.player_id], "first" if zero_first else "second"])
+	var result: Vector2i = Vector2i(0, die2) if zero_first else Vector2i(die1, 0)
+	await _show_dice_step(player, result.x, result.y, 1 if zero_first else 2, DIE_REROLL_SEC)
+	return result
 
 
 # ============================================================================
@@ -9316,11 +9864,19 @@ func _resolve_treasure_map(caster: Node2D, level: int) -> void:
 	_log("%s's Treasure Map (Level %d) buries treasure on %s." % [PLAYER_NAMES[caster.player_id], level, ", ".join(names)])
 
 
-func _send_to_jail(player: Node2D) -> void:
+# Jail rule: being sent to jail while already there ADDS the new term to
+# what's left (2 turns left + Knockout Punch's 3 = 5), rather than restarting
+# or ignoring it. `turns` is the new term: the normal sentence unless a spell
+# says otherwise (Cramped Cell's 2 / 4 / 8).
+func _send_to_jail(player: Node2D, turns: int = JAIL_SENTENCE_TURNS) -> void:
+	if player.in_jail:
+		player.jail_turns_left += turns
+		_log("%s is already in Jail -- %d more turns, %d in all." % [PLAYER_NAMES[player.player_id], turns, player.jail_turns_left])
+		return
 	player.current_space = JAIL_SPACE_INDEX
 	player.position = board.get_space_center(JAIL_SPACE_INDEX) + MARKER_OFFSETS[player.player_id]
 	player.in_jail = true
-	player.jail_turns_left = JAIL_SENTENCE_TURNS
+	player.jail_turns_left = turns
 	player.consecutive_doubles = 0
 	# A fresh stint -- no Cramped Cell from an earlier one carries over.
 	player.cramped_cell_debts.clear()
@@ -9330,6 +9886,7 @@ func _send_to_jail(player: Node2D) -> void:
 # Skips bankrupt players, who no longer take turns. Bounded by players.size()
 # so a table where every player is bankrupt can't spin forever.
 func _advance_to_next_active_player() -> void:
+	_undo_clear()  # the turn ending ends the undo window
 	# Sanity Grinding / Step Forward: pull any spells the outgoing player
 	# queued back out of the shared deck and into their hand, now that their
 	# turn (the one they were cast on -- both are turn-only) is ending.
@@ -9740,6 +10297,7 @@ var _net_ready_peers: Dictionary = {}
 
 func _process(_delta: float) -> void:
 	_update_roll_walk()
+	_flush_panel_flashes()
 	if not (GameState.online and GameState.is_authority()):
 		return
 	_net_ai_takeover_watchdog()
@@ -9806,11 +10364,15 @@ func _build_snapshot() -> Dictionary:
 		"casting_spell": _casting_spell,
 		"buying_ho": _buying_house_or_unmortgaging,
 		"selling_hm": _selling_house_or_mortgaging,
+		"pass_targets": _rw_pass_targets,
+		"undo_seat": _undo_available_for(),
+		"undo_label": _undo_top_label(),
 		"picking_pl": _picking_promised_land_property,
 		"turn_text": turn_label.text,
 		"response_window_open": _response_window_open,
 		"paused_by": _response_window_paused_by.duplicate(),
 		"roll_in_flight": _roll_in_flight,
+		"dice_preview": _dice_preview,
 		"current_roll": _current_roll,
 		"die1": _die1,
 		"die2": _die2,
@@ -9835,7 +10397,11 @@ func _build_snapshot() -> Dictionary:
 
 @rpc("authority", "call_remote", "reliable")
 func _recv_snapshot(snap: Dictionary) -> void:
-	_apply_snapshot(snap)
+	# The first snapshot sets everyone's money from scratch -- not payments.
+	if _net_last_snapshot.is_empty():
+		_money_banner_quiet(func() -> void: _apply_snapshot(snap))
+	else:
+		_apply_snapshot(snap)
 
 
 # Client -> host, on load: pull the current state right away instead of
@@ -9921,6 +10487,9 @@ func _apply_snapshot(snap: Dictionary) -> void:
 	_casting_spell = snap.get("casting_spell", false)
 	_buying_house_or_unmortgaging = snap.get("buying_ho", false)
 	_selling_house_or_mortgaging = snap.get("selling_hm", false)
+	_rw_pass_targets = snap.get("pass_targets", [])
+	_net_undo_seat = int(snap.get("undo_seat", -1))
+	_net_undo_label = str(snap.get("undo_label", ""))
 	_picking_promised_land_property = snap.get("picking_pl", false)
 	_response_window_open = snap.get("response_window_open", false)
 	_response_window_paused_by = _net_bool_array(snap.get("paused_by", []))
@@ -9962,6 +10531,7 @@ func _apply_snapshot(snap: Dictionary) -> void:
 			child.queue_free()
 
 	# These two have setters that redraw the wizard-vision line.
+	_dice_preview = snap.get("dice_preview", false)
 	_current_roll = snap.get("current_roll", 0)
 	_roll_in_flight = snap.get("roll_in_flight", false)
 
@@ -9974,14 +10544,16 @@ func _apply_snapshot(snap: Dictionary) -> void:
 
 # Client: mirror the host's dice-rolling animation from the snapshot.
 func _apply_dice_animation(d1: int, d2: int, seq: int, anim: Array = [3, DICE_TUMBLE_SEC]) -> void:
-	if d1 < 0:
+	# -1 / -1: no dice showing. (dice_roller.UNKNOWN is a die still to be
+	# decided -- Master Plan -- shown as "?".)
+	if d1 == -1 and d2 == -1:
 		dice_roller.clear_dice()
 		_roll_seq = seq
 		return
 	if seq != _roll_seq:
 		_roll_seq = seq
 		dice_roller.roll(d1, d2, float(anim[1]) if anim.size() > 1 else DICE_TUMBLE_SEC, int(anim[0]) if anim.size() > 0 else 3)
-	if not _roll_in_flight:
+	if not _roll_in_flight and not _dice_preview:
 		dice_roller.finish_now()
 
 
@@ -10076,7 +10648,9 @@ func _peer_for_slot(slot: int) -> int:
 # --- confirm_prompt (yes / no) ----------------------------------------
 
 # card_space: show that space's card above the question (the buy prompt).
-func _cf_open(text: String, card_space: int = -1) -> void:
+# nav: browsing a group of properties (x of y) -- see _offer_property_group.
+# Answer it with _cf_choice(), which also reports the ◀ ▶ arrows.
+func _cf_open(text: String, card_space: int = -1, nav: Vector2i = Vector2i.ZERO) -> void:
 	if _prompt_is_ai():
 		_ai_prompt_open("confirm", {"text": text, "space": card_space})
 	elif _prompt_is_local():
@@ -10084,9 +10658,23 @@ func _cf_open(text: String, card_space: int = -1) -> void:
 		# resolved by the app losing focus (Godot auto-hides popups on
 		# alt-tab, which would otherwise fire popup_hide -> "No").
 		confirm_prompt.sticky = true
-		confirm_prompt.open(text, _tutorial_confirm_gate(), _space_card_view(card_space))
+		confirm_prompt.open(text, _tutorial_confirm_gate(), _space_card_view(card_space), nav)
+	elif nav.y > 1:
+		_net_open_remote("confirm_nav", {"text": text, "space": card_space, "nav": [nav.x, nav.y]})
 	else:
 		_net_open_remote("confirm", {"text": text, "space": card_space})
+
+
+# Like _cf_result(), but as "yes" / "no" / "prev" / "next".
+func _cf_choice() -> String:
+	if not _ai_pending_prompt.is_empty():
+		return "yes" if bool(_ai_prompt_take()) else "no"
+	if _prompt_is_local():
+		return await confirm_prompt.responded
+	var reply: Variant = await _net_await_reply()
+	if reply is String:
+		return reply
+	return "yes" if bool(reply) else "no"
 
 
 func _cf_result() -> bool:
@@ -10485,6 +11073,11 @@ func _net_client_run_prompt(kind: String, payload: Dictionary) -> Variant:
 			confirm_prompt.sticky = true
 			confirm_prompt.open(str(payload.get("text", "")), Callable(), _space_card_view(int(payload.get("space", -1))))
 			return await confirm_prompt.answered
+		"confirm_nav":
+			var nav_arr: Array = payload.get("nav", [1, 1])
+			confirm_prompt.sticky = true
+			confirm_prompt.open(str(payload.get("text", "")), Callable(), _space_card_view(int(payload.get("space", -1))), Vector2i(int(nav_arr[0]), int(nav_arr[1])))
+			return await confirm_prompt.responded
 		"pick":
 			var pick_entries: Array = _net_unpack_entries(payload.get("entries", []))
 			if _is_player_entries(pick_entries):
@@ -10507,6 +11100,9 @@ func _net_client_run_prompt(kind: String, payload: Dictionary) -> Variant:
 		"die":
 			return await _die_pick_local(str(payload.get("text", "")), bool(payload.get("cancellable", false)), int(payload.get("only", 0)))
 		"face":
+			var die: int = int(payload.get("die", 0))
+			if die != 0:
+				return await _face_dropdown_local(str(payload.get("text", "")), die)
 			return await _face_pick_local(str(payload.get("text", "")))
 		"card":
 			card_picker.open(str(payload.get("text", "")),

@@ -1,6 +1,11 @@
 extends PopupPanel
 
 signal answered(yes: bool)
+# A browsing buy prompt (several properties to choose from -- Unclaimed
+# Wilderness, Pilgrimage): the ◀ / ▶ arrows. -1 = previous, +1 = next.
+signal browsed(direction: int)
+# Every way this prompt can end, as one signal: "yes", "no", "prev", "next".
+signal responded(choice: String)
 
 const POPUP_SIZE: Vector2i = Vector2i(460, 230)
 
@@ -39,6 +44,13 @@ const CARD_LAYOUT_MIN_WIDTH: float = 440.0
 const CARD_LAYOUT_MARGIN: float = 24.0
 var _card_holder: CenterContainer
 var _card_buttons: VBoxContainer
+# Browsing: ◀ card ▶ in one row, and "2 of 3" under the card.
+const NAV_BUTTON_SIZE: Vector2 = Vector2(56, 96)
+const NAV_GAP: float = 14.0
+var _card_row: HBoxContainer
+var _prev_button: Button
+var _next_button: Button
+var _nav_label: Label
 var _size: Vector2i = POPUP_SIZE
 
 
@@ -52,10 +64,25 @@ func _ready() -> void:
 	no_button.shortcut_in_tooltip = false
 	popup_hide.connect(_on_popup_hide)
 	set_process(false)
+	_card_row = HBoxContainer.new()
+	_card_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_card_row.add_theme_constant_override("separation", int(NAV_GAP))
+	_card_row.visible = false
+	vbox.add_child(_card_row)
+	vbox.move_child(_card_row, 0)
+	_prev_button = _make_nav_button("◀", -1, KEY_LEFT, "Previous property (Left arrow)")
 	_card_holder = CenterContainer.new()
-	_card_holder.visible = false
-	vbox.add_child(_card_holder)
-	vbox.move_child(_card_holder, 0)
+	_next_button = _make_nav_button("▶", 1, KEY_RIGHT, "Next property (Right arrow)")
+	_card_row.add_child(_prev_button)
+	_card_row.add_child(_card_holder)
+	_card_row.add_child(_next_button)
+	_nav_label = Label.new()
+	_nav_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_nav_label.add_theme_font_size_override("font_size", 18)
+	_nav_label.add_theme_color_override("font_color", Color(0.78, 0.8, 0.86))
+	_nav_label.visible = false
+	vbox.add_child(_nav_label)
+	vbox.move_child(_nav_label, 1)
 	_card_buttons = VBoxContainer.new()
 	_card_buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	_card_buttons.add_theme_constant_override("separation", 12)
@@ -63,14 +90,49 @@ func _ready() -> void:
 	vbox.add_child(_card_buttons)
 
 
+func _make_nav_button(text: String, direction: int, key: Key, tip: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = NAV_BUTTON_SIZE
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	b.add_theme_font_size_override("font_size", 30)
+	b.shortcut = _key_shortcut(key)
+	b.shortcut_in_tooltip = false
+	for state in ["normal", "hover", "pressed"]:
+		var box := StyleBoxFlat.new()
+		box.set_corner_radius_all(8)
+		box.bg_color = Color(0.26, 0.27, 0.32)
+		if state == "hover":
+			box.bg_color = Color(0.34, 0.35, 0.41)
+		elif state == "pressed":
+			box.bg_color = Color(0.2, 0.21, 0.25)
+		b.add_theme_stylebox_override(state, box)
+	b.pressed.connect(_on_nav.bind(direction))
+	return b
+
+
 # card: an optional picture shown above the question (see the buy prompt);
 # without one this is the plain two-button prompt.
-func open(prompt: String, gate: Callable = Callable(), card: Control = null) -> void:
+# nav: browsing between several properties -- x = which one this is
+# (1-based), y = how many. With y > 1 the card gets ◀ / ▶ arrows (and the
+# Left / Right keys) that answer "prev" / "next" via browsed / responded.
+func open(prompt: String, gate: Callable = Callable(), card: Control = null, nav: Vector2i = Vector2i.ZERO) -> void:
 	prompt_label.text = prompt
 	_answered = false
 	_gate = gate
 	_set_card(card)
+	var browsing: bool = card != null and nav.y > 1
+	_prev_button.visible = browsing
+	_next_button.visible = browsing
+	_nav_label.visible = browsing
+	_nav_label.text = "%d of %d" % [nav.x, nav.y] if browsing else ""
+	if browsing:
+		_size.x += roundi(2.0 * (NAV_BUTTON_SIZE.x + NAV_GAP))
 	popup_centered(_size)
+	if card != null:
+		_fit_height()
 	set_process(sticky or gate.is_valid())
 
 
@@ -79,6 +141,7 @@ func _set_card(card: Control) -> void:
 		_card_holder.remove_child(child)
 		child.queue_free()
 	var with_card: bool = card != null
+	_card_row.visible = with_card
 	_card_holder.visible = with_card
 	_card_buttons.visible = with_card
 	buttons_row.visible = not with_card
@@ -118,6 +181,19 @@ func _set_card(card: Control) -> void:
 	var width: float = maxf(CARD_LAYOUT_MIN_WIDTH, maxf(card_size.x, CARD_BUTTON_SIZE.x) + 2.0 * CARD_LAYOUT_MARGIN)
 	# Height 0: the popup grows to fit what's in it.
 	_size = Vector2i(roundi(width), 0)
+
+
+# The card layout grows to fit what's in it, but its wrapped question is first
+# measured before the popup has its final width -- so the popup can come up
+# far taller than its contents. Once laid out, shrink it to fit and re-centre.
+func _fit_height() -> void:
+	for i in 2:
+		await get_tree().process_frame
+	if not visible or not _card_row.visible:
+		return
+	var h: int = roundi(vbox.get_combined_minimum_size().y + 2.0 * CARD_LAYOUT_MARGIN)
+	if h < size.y:
+		popup_centered(Vector2i(size.x, h))
 
 
 func _key_shortcut(key: Key) -> Shortcut:
@@ -164,6 +240,7 @@ func _on_yes() -> void:
 	set_process(false)
 	hide()
 	answered.emit(true)
+	responded.emit("yes")
 
 
 func _on_no() -> void:
@@ -174,6 +251,18 @@ func _on_no() -> void:
 	set_process(false)
 	hide()
 	answered.emit(false)
+	responded.emit("no")
+
+
+func _on_nav(direction: int) -> void:
+	if not _prev_button.visible:
+		return
+	_answered = true
+	sticky = false
+	set_process(false)
+	hide()
+	browsed.emit(direction)
+	responded.emit("prev" if direction < 0 else "next")
 
 
 # The popup was dismissed some other way (e.g. clicking outside it, or the
@@ -187,6 +276,7 @@ func _on_popup_hide() -> void:
 		return
 	if not suppress_auto_decline:
 		answered.emit(false)
+		responded.emit("no")
 
 
 func _notification(what: int) -> void:

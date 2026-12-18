@@ -145,6 +145,11 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 theme_override_styles/panel = SubResource("ModeOutlineStyle")
 
+[node name="UndoButton" type="Button" parent="UI/Panel/VBox"]
+custom_minimum_size = Vector2(200, 60)
+disabled = true
+text = "Undo (U)"
+
 [node name="DeclareBankruptcyButton" type="Button" parent="UI/Panel/VBox"]
 custom_minimum_size = Vector2(200, 60)
 text = "Declare Bankruptcy"

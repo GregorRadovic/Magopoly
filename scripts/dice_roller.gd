@@ -38,6 +38,21 @@ var _pick_hover: int = 0
 # 0: either die can be picked; 1 or 2: only that one.
 var _pick_only: int = 0
 
+# A die whose value isn't decided yet (Master Plan, before it's set or
+# rolled) shows a "?" -- pass UNKNOWN as its value.
+const UNKNOWN: int = -2
+
+# Face dropdown (Master Plan): one die gets a gold frame and a tab; click it
+# to open the six faces in a column above it, click a face to set the die.
+signal face_chosen(which: int, face: int)
+const DD_FACE: float = 34.0
+const DD_GAP: float = 5.0
+const DD_TAB_H: float = 18.0
+var _dd_die: int = 0          # 1 or 2 while a dropdown is offered, else 0
+var _dd_open: bool = false
+var _dd_hover: int = 0        # face under the mouse in the open list, 0 = none
+var _dd_hover_die: bool = false
+
 
 # Tumbles the dice for `duration_sec` and settles on (die1, die2). `mask`
 # picks which dice tumble -- 1 = the first, 2 = the second, 3 = both; the
@@ -75,6 +90,81 @@ func start_pick(only: int = 0) -> void:
 	queue_redraw()
 
 
+# Offers the face dropdown on die `which` (1 or 2). Answers via face_chosen.
+func start_face_dropdown(which: int) -> void:
+	finish_now()
+	_visible_dice = true
+	_dd_die = which
+	_dd_open = false
+	_dd_hover = 0
+	queue_redraw()
+
+
+func stop_face_dropdown() -> void:
+	_dd_die = 0
+	_dd_open = false
+	_dd_hover = 0
+	_dd_hover_die = false
+	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+	queue_redraw()
+
+
+func _die_origin(i: int) -> Vector2:
+	return Vector2(i * (DIE_SIZE + GAP), 0.0)
+
+
+# The die + its ▼ tab: clicking anywhere on it opens / closes the list.
+func _dd_handle_rect() -> Rect2:
+	var o: Vector2 = _die_origin(_dd_die - 1)
+	return Rect2(o, Vector2(DIE_SIZE, DIE_SIZE + DD_TAB_H)).grow(6.0)
+
+
+# Face `f` (1..6) in the open list: a column ABOVE the die (1 at the top),
+# over the action panel -- below the dice is the edge of the board.
+func _dd_face_rect(f: int) -> Rect2:
+	var o: Vector2 = _die_origin(_dd_die - 1)
+	var x: float = o.x + (DIE_SIZE - DD_FACE) * 0.5
+	var y: float = o.y - 14.0 - (7 - f) * (DD_FACE + DD_GAP) + DD_GAP
+	return Rect2(Vector2(x, y), Vector2(DD_FACE, DD_FACE))
+
+
+func _dd_face_at(local: Vector2) -> int:
+	if not _dd_open:
+		return 0
+	for f in range(1, 7):
+		if _dd_face_rect(f).grow(2.0).has_point(local):
+			return f
+	return 0
+
+
+func _dd_input(event: InputEvent) -> void:
+	var local: Vector2 = get_global_transform_with_canvas().affine_inverse() * event.position
+	if event is InputEventMouseMotion:
+		var hover: int = _dd_face_at(local)
+		var on_die: bool = _dd_handle_rect().has_point(local)
+		if hover != _dd_hover or on_die != _dd_hover_die:
+			_dd_hover = hover
+			_dd_hover_die = on_die
+			Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if (hover or on_die) else Input.CURSOR_ARROW)
+			queue_redraw()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var face: int = _dd_face_at(local)
+		if face:
+			get_viewport().set_input_as_handled()
+			var which: int = _dd_die
+			_final[which - 1] = face
+			_shown[which - 1] = face
+			stop_face_dropdown()
+			face_chosen.emit(which, face)
+		elif _dd_handle_rect().has_point(local):
+			get_viewport().set_input_as_handled()
+			_dd_open = not _dd_open
+			queue_redraw()
+		elif _dd_open:
+			_dd_open = false
+			queue_redraw()
+
+
 func stop_pick() -> void:
 	_picking = false
 	_pick_hover = 0
@@ -97,6 +187,9 @@ func _die_at(screen_pos: Vector2) -> int:
 # _input, not _unhandled_input: the dice sit over the action panel, which
 # would otherwise swallow the click.
 func _input(event: InputEvent) -> void:
+	if _dd_die != 0 and (event is InputEventMouseMotion or event is InputEventMouseButton):
+		_dd_input(event)
+		return
 	if not _picking:
 		return
 	if event is InputEventMouseMotion:
@@ -146,6 +239,8 @@ func _draw() -> void:
 				draw_rect(frame, Color(PICK_COLOR.r, PICK_COLOR.g, PICK_COLOR.b, 0.35))
 				_draw_die(origin, _shown[i])
 			draw_rect(frame, PICK_COLOR, false, 5.0 if _pick_hover == i + 1 else 3.0)
+		if _dd_die == i + 1:
+			_draw_dropdown(origin)
 	# "Doubles!" for as long as the settled dice match -- double zero (Veto)
 	# counts too -- it follows any spell that changes the dice, since those
 	# re-roll() them.
@@ -158,12 +253,50 @@ func _draw() -> void:
 		draw_string(font, Vector2(0.0, y), text, HORIZONTAL_ALIGNMENT_CENTER, width, DOUBLES_FONT_SIZE, DOUBLES_COLOR)
 
 
-func _draw_die(origin: Vector2, face: int) -> void:
-	var rect := Rect2(origin, Vector2(DIE_SIZE, DIE_SIZE))
+func _draw_die(origin: Vector2, face: int, size: float = DIE_SIZE) -> void:
+	var rect := Rect2(origin, Vector2(size, size))
 	draw_rect(rect, BODY_COLOR)
 	draw_rect(rect, EDGE_COLOR, false, 2.0)
+	if face == UNKNOWN:
+		var font: Font = ThemeDB.fallback_font
+		var fs: int = int(size * 0.6)
+		draw_string(font, origin + Vector2(0.0, size * 0.5 + fs * 0.35), "?", HORIZONTAL_ALIGNMENT_CENTER, size, fs, Color(0.45, 0.45, 0.5))
+		return
 	for p in _pips(face):
-		draw_circle(origin + p * DIE_SIZE, PIP_R, PIP_COLOR)
+		draw_circle(origin + p * size, PIP_R * size / DIE_SIZE, PIP_COLOR)
+
+
+# The dropdown on a die: gold frame + tab, and -- open -- the six faces.
+func _draw_dropdown(origin: Vector2) -> void:
+	var handle: Rect2 = Rect2(origin, Vector2(DIE_SIZE, DIE_SIZE + DD_TAB_H)).grow(6.0)
+	if _dd_hover_die:
+		draw_rect(handle, Color(PICK_COLOR.r, PICK_COLOR.g, PICK_COLOR.b, 0.25))
+		_draw_die(origin, _shown[_dd_die - 1])
+	draw_rect(handle, PICK_COLOR, false, 3.0)
+	# The tab under the die, with a ▼ (▲ while open).
+	var tab := Rect2(origin + Vector2(0.0, DIE_SIZE + 2.0), Vector2(DIE_SIZE, DD_TAB_H - 2.0))
+	draw_rect(tab, PICK_COLOR)
+	var cx: float = tab.position.x + tab.size.x * 0.5
+	var cy: float = tab.position.y + tab.size.y * 0.5
+	var tri: PackedVector2Array
+	# ▲ while closed (the list opens upward), ▼ while open.
+	if not _dd_open:
+		tri = PackedVector2Array([Vector2(cx - 6, cy + 3), Vector2(cx + 6, cy + 3), Vector2(cx, cy - 4)])
+	else:
+		tri = PackedVector2Array([Vector2(cx - 6, cy - 3), Vector2(cx + 6, cy - 3), Vector2(cx, cy + 4)])
+	draw_colored_polygon(tri, Color(0.12, 0.12, 0.14))
+	if not _dd_open:
+		return
+	var first: Rect2 = _dd_face_rect(1)
+	var last: Rect2 = _dd_face_rect(6)
+	var panel := Rect2(first.position - Vector2(6, 6), Vector2(DD_FACE + 12.0, last.end.y - first.position.y + 12.0))
+	draw_rect(panel, Color(0.13, 0.13, 0.15, 0.97))
+	draw_rect(panel, PICK_COLOR, false, 2.0)
+	for f in range(1, 7):
+		var r: Rect2 = _dd_face_rect(f)
+		if _dd_hover == f:
+			draw_rect(r.grow(3.0), PICK_COLOR)
+		_draw_die(r.position, f, DD_FACE)
 
 
 func _pips(face: int) -> Array:

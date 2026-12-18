@@ -22,12 +22,18 @@ var current_space: int = 0
 # itself on this -- see main.gd's _on_player_money_lost()).
 signal money_lost(player_id: int)
 
+# Every change, with how much (main.gd's money banner -- _on_money_changed()).
+signal money_changed(player_id: int, delta: int)
+
 var money: int = STARTING_MONEY:
 	set(value):
 		var lost: bool = value < money
+		var delta: int = value - money
 		money = value
 		if lost:
 			money_lost.emit(player_id)
+		if delta != 0:
+			money_changed.emit(player_id, delta)
 var in_jail: bool = false
 var jail_turns_left: int = 0
 var consecutive_doubles: int = 0
