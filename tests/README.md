@@ -57,3 +57,32 @@ a special board, scripted answers, or a follow-up.
 
 The test only shows what the code does. Whether that matches the card
 is for a person to judge, so read the report for a new or changed spell.
+
+## Undo tests
+
+`undo_tests.tscn` checks the Undo button (buying / selling houses,
+mortgaging / unmortgaging): each action undoes exactly, several steps undo
+in order, Haggling and Outland Settlements are put back, rolling / ending
+the turn / casting a spell end the undo window, nothing else can be undone
+once something else has changed, and only the player who acted can undo.
+It runs in the same GitHub workflow, or locally:
+
+```
+godot --headless --path . res://tests/undo_tests.tscn
+```
+
+## Other rule tests
+
+Each prints PASS / FAIL per check and exits 1 on a failure; all run in the
+GitHub workflow.
+
+- `buy_group_tests.tscn` -- browsing several properties to buy (Unclaimed
+  Wilderness, Pilgrimage): ◀ ▶, buying / declining in any order, the last
+  one as a plain buy prompt, Raise Money's Cancel returning to it.
+- `jail_tests.tscn` -- being sent to jail while already there adds the new
+  term (Knockout Punch, Cramped Cell, Bribe the Guards).
+- `passing_tests.tscn` -- passing highlights: which tiles / players light up
+  as a token passes them, for both kinds of walk.
+- `panel_flash_tests.tscn` -- money and property changes flash on that
+  player's panel row ("+$200" / "gained X" green, "-$8" / "lost X" red),
+  separately per change, and not for Undo.

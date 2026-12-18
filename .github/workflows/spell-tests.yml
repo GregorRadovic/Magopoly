@@ -33,6 +33,18 @@ jobs:
       - name: Run spell tests
         run: timeout 1500 "$GODOT" --headless --path . res://tests/spell_tests.tscn
 
+      - name: Run undo tests
+        if: always()
+        run: timeout 300 "$GODOT" --headless --path . res://tests/undo_tests.tscn
+
+      - name: Run buy-group, jail, passing and panel flash tests
+        if: always()
+        run: |
+          set -e
+          for t in buy_group_tests jail_tests passing_tests panel_flash_tests; do
+            timeout 300 "$GODOT" --headless --path . res://tests/$t.tscn
+          done
+
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@v4
