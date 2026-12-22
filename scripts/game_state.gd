@@ -72,6 +72,11 @@ var expansions: Array[String] = []
 
 var quickstart_mode: bool = false
 
+# The Local Game setup's choices, kept while hero selection is open so its
+# Back button returns to the Expansions page with everything as it was.
+# Empty otherwise.
+var local_setup_memory: Dictionary = {}
+
 # Like Quickstart but bigger: every active player starts with 6 random
 # properties and 4 random spells. If both this and quickstart_mode are set,
 # BlitzStart wins.

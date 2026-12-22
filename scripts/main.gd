@@ -293,6 +293,8 @@ var dice_label: DiceSink = DiceSink.new()
 @onready var free_parking_label: Label = $UI/PlayersPanel/VBox/FreeParkingLabel
 # Each player's piece next to their name in the Players panel.
 var player_marker_icons: Array[TextureRect] = []
+const PlayerPortrait = preload("res://scripts/player_portrait.gd")
+var player_portraits: Array = []
 const PANEL_MARKER_SIZE: float = 40.0
 @onready var player_list: VBoxContainer = $UI/PlayersPanel/VBox/PlayersScroll/PlayerList
 # One entry per slot, filled by _build_player_rows() from player_row.tscn.
@@ -832,7 +834,6 @@ func _ready() -> void:
 	for p in players:
 		p.money_lost.connect(_on_player_money_lost)
 		p.money_changed.connect(_on_money_changed)
-	_build_panel_flash_rows()
 	_response_window_paused_by.resize(players.size())
 	_response_window_paused_by.fill(false)
 	current_player = _first_active_player()
@@ -850,6 +851,7 @@ func _ready() -> void:
 	trader1_money_edit.text_changed.connect(_on_trade_money_changed)
 	trader2_money_edit.text_changed.connect(_on_trade_money_changed)
 	card_picker.zoom_requested.connect(spell_card.show_card)
+	_build_hand_viewer()
 	_seat_pause_option.resize(players.size())
 	_seat_pause_option.fill(PAUSE_MANUAL)
 	_pause_option = pause_settings_menu.pause_option
@@ -1620,10 +1622,31 @@ func _build_player_rows() -> void:
 		frame.name = "PlayerRowFrame%d" % i
 		frame.mouse_filter = Control.MOUSE_FILTER_PASS
 		player_list.add_child(frame)
-		frame.add_child(row)
+		# Section 1 (profile picture with name and money) on the left, the
+		# rest of the row to its right.
+		var outer := VBoxContainer.new()
+		outer.name = "RowOuter"
+		outer.add_theme_constant_override("separation", 6)
+		outer.mouse_filter = Control.MOUSE_FILTER_PASS
+		frame.add_child(outer)
+		var sep: HSeparator = row.get_node("TopSeparator")
+		row.remove_child(sep)
+		outer.add_child(sep)
+		var sections := HBoxContainer.new()
+		sections.name = "Sections"
+		sections.add_theme_constant_override("separation", 14)
+		sections.mouse_filter = Control.MOUSE_FILTER_PASS
+		outer.add_child(sections)
+		var portrait: Control = PlayerPortrait.new()
+		portrait.name = "Portrait"
+		sections.add_child(portrait)
+		player_portraits.append(portrait)
+		portrait.symbol_hovered.connect(_on_portrait_symbol_hovered.bind(i))
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sections.add_child(row)
 		player_row_frames.append(frame)
 		player_rows.append(row)
-		player_row_separators.append(row.get_node("TopSeparator"))
+		player_row_separators.append(sep)
 		var header: Label = row.get_node("HeaderLabel")
 		player_header_labels.append(header)
 		# The player's piece (player_markers.gd) in front of their name, tinted
@@ -1655,8 +1678,22 @@ func _build_player_rows() -> void:
 		header_row.add_child(badge)
 		player_target_badges.append(badge)
 		_style_player_row(i)
-		player_properties_flows.append(row.get_node("AssetsRow/PropertiesFlow"))
-		player_spells_flows.append(row.get_node("AssetsRow/SpellsFlow"))
+		var props_flow: HFlowContainer = row.get_node("AssetsRow/PropertiesFlow")
+		# Card stacks need more room than the spell hand next to them.
+		props_flow.size_flags_stretch_ratio = 2.2
+		props_flow.add_theme_constant_override("h_separation", 8)
+		props_flow.add_theme_constant_override("v_separation", 8)
+		player_properties_flows.append(props_flow)
+		var spells_flow: HFlowContainer = row.get_node("AssetsRow/SpellsFlow")
+		# Just the face-down hand card and its count now: no need for a share
+		# of the row's width.
+		spells_flow.size_flags_horizontal = Control.SIZE_FILL
+		spells_flow.custom_minimum_size.x = 130
+		player_spells_flows.append(spells_flow)
+		# Temporary Attunement, ongoing enchantments and landmarks are the
+		# symbols on the portrait now (hover for details).
+		row.get_node("AssetsRow/AttunementFlow").visible = false
+		row.get_node("AssetsRow/AttunementVSeparator").visible = false
 		player_attunement_flows.append(row.get_node("AssetsRow/AttunementFlow"))
 		var effects := HFlowContainer.new()
 		effects.name = "EffectsFlow"
@@ -1820,7 +1857,66 @@ func _unowned_properties() -> Array[int]:
 
 func _refresh_unowned_deck() -> void:
 	if _unowned_deck_count:
-		_unowned_deck_count.text = str(_unowned_properties().size())
+		# A property going back to the bank joins the count halfway through
+		# its card fading out of the player's hand (see _start_card_fade_out).
+		var held: int = 0
+		for g in _card_ghosts:
+			if bool(g["to_bank"]) and _fade_left(int(g["start"])) > 0.5:
+				held += 1
+		var text: String = str(maxi(0, _unowned_properties().size() - held))
+		if _unowned_deck_count.text != text and _unowned_deck_count.text != "":
+			_pop_unowned_count()
+		_unowned_deck_count.text = text
+
+
+# The Unowned count jumps when it changes.
+func _pop_unowned_count() -> void:
+	var l: Control = _unowned_deck_count
+	l.pivot_offset = l.size * 0.5
+	var tw: Tween = l.create_tween()
+	tw.tween_property(l, "scale", Vector2(1.6, 1.6), 0.12).set_ease(Tween.EASE_OUT)
+	tw.tween_property(l, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+# --- Property card fades (Players panel) ------------------------------------
+# A property a player gains fades into their hand over CARD_FADE_SEC; one
+# they lose stays where it was as a "ghost" (not clickable) fading out over
+# the same time, then the stack closes up. Going back to the bank, the
+# Unowned count ticks up halfway through. Started from the ownership check in
+# _flush_panel_flashes, so loading a save or Undo just snaps (no fades).
+const CARD_FADE_SEC: float = 1.5
+var _card_fade_in: Dictionary = {}   # "pid:idx" -> start (ms)
+var _card_ghosts: Array = []         # {pid, idx, start (ms), to_bank}
+
+
+# How much of the fade is left (1 = just started, 0 = done).
+func _fade_left(start_ms: int) -> float:
+	return clampf(1.0 - (Time.get_ticks_msec() - start_ms) / (CARD_FADE_SEC * 1000.0), 0.0, 1.0)
+
+
+func _card_ghost(pid: int, idx: int) -> Dictionary:
+	for g in _card_ghosts:
+		if int(g["pid"]) == pid and int(g["idx"]) == idx:
+			return g
+	return {}
+
+
+func _start_card_fade_in(pid: int, idx: int) -> void:
+	# Taken back mid-fade-out (Undo-free swaps, say): drop the ghost.
+	_card_ghosts = _card_ghosts.filter(func(g): return not (int(g["pid"]) == pid and int(g["idx"]) == idx))
+	_card_fade_in["%d:%d" % [pid, idx]] = Time.get_ticks_msec()
+
+
+func _start_card_fade_out(pid: int, idx: int) -> void:
+	_card_fade_in.erase("%d:%d" % [pid, idx])
+	var to_bank: bool = idx >= 0 and idx < board.spaces.size() and board.spaces[idx].owner_id == -1
+	var g := {"pid": pid, "idx": idx, "start": Time.get_ticks_msec(), "to_bank": to_bank}
+	_card_ghosts.append(g)
+	if to_bank:
+		get_tree().create_timer(CARD_FADE_SEC * 0.5 + 0.05).timeout.connect(_refresh_unowned_deck)
+	get_tree().create_timer(CARD_FADE_SEC + 0.05).timeout.connect(func() -> void:
+		_card_ghosts.erase(g)
+		_update_player_panels())
 
 
 func _open_unowned_deck() -> void:
@@ -1901,6 +1997,7 @@ func _spawn_players() -> void:
 		player.position = board.get_space_center(0) + MARKER_OFFSETS[i]
 		players.append(player)
 		player_header_labels[i].add_theme_color_override("font_color", PLAYER_COLORS[i])
+		player_portraits[i].set_player_color(PLAYER_COLORS[i])
 		player_marker_icons[i].texture = PlayerMarkers.icon(player.marker)
 		player_marker_icons[i].modulate = Color.WHITE.lerp(PLAYER_COLORS[i], player.MARKER_TINT)
 
@@ -3747,48 +3844,21 @@ func _roll_walk_route(player: Node2D, steps: int) -> PackedVector2Array:
 # --- Player panel flashes -------------------------------------------------
 #
 # When a player gains or loses money or a property, it flashes on THAT
-# player's row in the Players panel for PANEL_FLASH_SEC: "+$200" / "gained
-# Park Place" in green, "-$8" / "lost Park Place" in red. Worked out from the
-# state itself rather than at each payment site: every money change is
+# player's row in the Players panel. Money bursts on their portrait (see
+# "Money bursts" below): a red slam for "-$8", a green shockwave for "+$200".
+# Properties fade into / out of their hand (see "Property card fades").
+# Worked out from the state itself rather than at each payment site: every money change is
 # collected as it happens (_on_money_changed -- kept separate, so passing Go
 # and paying rent in one move are "+$200" and "-$8", not "+$192"), and once a
 # frame each player's properties are compared with the last frame's
 # (_flush_panel_flashes). Online, every machine does the same from its own
 # copy of the game. Loading a save and Undo don't flash (_money_banner_quiet).
 
-const PANEL_FLASH_SEC: float = 3.0
-const PANEL_FLASH_MAX: int = 4
-const PANEL_FLASH_GAIN: Color = Color(0.36, 0.95, 0.46)
-const PANEL_FLASH_LOSS: Color = Color(1.0, 0.36, 0.33)
-# One per player row: a stack floating at the row's top-right corner, over
-# the row (its own layer in the row's frame), so flashes never push the
-# name, properties or cards around.
-var _panel_flash_rows: Array[VBoxContainer] = []
 # Each money change this frame, in order: [player id, delta].
 var _money_deltas: Array = []
 # Each player's properties as of the last flush.
 var _owned_seen: Array = []
 var _money_banner_on: bool = false
-
-
-func _build_panel_flash_rows() -> void:
-	for i in player_row_frames.size():
-		# A PanelContainer lays every child over the whole frame, so this layer
-		# sits on top of the row without taking any room in it.
-		var layer := Control.new()
-		layer.name = "FlashLayer"
-		layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		player_row_frames[i].add_child(layer)
-		var holder := VBoxContainer.new()
-		holder.name = "FlashStack"
-		holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		holder.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-		holder.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-		holder.offset_right = -14.0
-		holder.offset_top = 6.0
-		holder.add_theme_constant_override("separation", 4)
-		layer.add_child(holder)
-		_panel_flash_rows.append(holder)
 
 
 func _start_money_banner() -> void:
@@ -3817,6 +3887,8 @@ func _money_banner_quiet(body: Callable) -> void:
 	body.call()
 	_money_deltas.clear()
 	_owned_seen = _owned_now()
+	_card_ghosts.clear()
+	_card_fade_in.clear()
 	_money_banner_on = was
 
 
@@ -3825,57 +3897,212 @@ func _flush_panel_flashes() -> void:
 		return
 	for e in _money_deltas:
 		var d: int = int(e[1])
-		_panel_flash(int(e[0]), ("+$%d" % d) if d > 0 else ("-$%d" % -d), d > 0)
+		if d != 0:
+			_queue_money_burst(int(e[0]), ("+$%d" % d) if d > 0 else ("-$%d" % -d), d > 0)
 	_money_deltas.clear()
 	var now: Array = _owned_now()
+	var cards_changed: bool = false
 	for pid in mini(now.size(), _owned_seen.size()):
 		for idx in now[pid]:
 			if not (_owned_seen[pid] as Array).has(idx):
-				_panel_flash(pid, "gained %s" % _property_name(idx), true)
+				_start_card_fade_in(pid, idx)
+				cards_changed = true
 		for idx in _owned_seen[pid]:
 			if not (now[pid] as Array).has(idx):
-				_panel_flash(pid, "lost %s" % _property_name(idx), false)
+				_start_card_fade_out(pid, idx)
+				cards_changed = true
 	_owned_seen = now
+	if cards_changed:
+		_update_player_panels()
 
 
-func _panel_flash(pid: int, text: String, gain: bool) -> void:
-	if pid < 0 or pid >= _panel_flash_rows.size():
+# --- Money bursts -----------------------------------------------------------
+#
+# A money change bursts on the player's portrait for about a second:
+#   loss -- SLAM: the picture flashes red, "-$100" crashes down from three
+#     times its size with an overshoot while the portrait shakes, then bursts
+#     outward and vanishes.
+#   gain -- SHOCKWAVE: two green rings blast out from the picture, its border
+#     glows, "+$100" flickers in like a glitch, holds, then shoots up and
+#     fades. (No shake.)
+# Several at once (passing Go and paying rent in one move) play in turn, each
+# starting MONEY_BURST_GAP after the last: the number before is gone by then,
+# only the tail of its flash or rings overlaps the next.
+
+const MONEY_BURST_LOSS: Color = Color(1.0, 0.18, 0.15)
+const MONEY_BURST_GAIN: Color = Color(0.25, 1.0, 0.35)
+const MONEY_BURST_GAP: float = 0.85
+const MONEY_BURST_QUEUE_MAX: int = 4
+var _money_burst_queue: Array = []     # per player: [[text, gain], ...]
+var _money_burst_running: Array = []   # per player: bool
+var _money_burst_shaking: Array = []   # per player: bool
+# Every burst queued, in order: [player id, text, gain] (tests read it).
+var money_burst_log: Array = []
+
+
+class MoneyRing extends Control:
+	var col: Color = Color.WHITE
+	var width: float = 12.0
+	var radius: float = 10.0:
+		set(v):
+			radius = v
+			queue_redraw()
+
+	func _draw() -> void:
+		if width > 0.2:
+			draw_arc(size * 0.5, radius, 0.0, TAU, 64, col, width, true)
+
+
+func _queue_money_burst(pid: int, text: String, gain: bool) -> void:
+	if pid < 0 or pid >= player_portraits.size():
 		return
-	var holder: VBoxContainer = _panel_flash_rows[pid]
-	while holder.get_child_count() >= PANEL_FLASH_MAX:
-		var oldest: Node = holder.get_child(0)
-		holder.remove_child(oldest)
-		oldest.queue_free()
-	var label := Label.new()
-	label.text = text
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	label.size_flags_horizontal = Control.SIZE_SHRINK_END
-	label.add_theme_font_size_override("font_size", 24)
-	label.add_theme_color_override("font_color", PANEL_FLASH_GAIN if gain else PANEL_FLASH_LOSS)
-	label.add_theme_color_override("font_outline_color", Color(0.04, 0.04, 0.05))
-	label.add_theme_constant_override("outline_size", 6)
-	# A dark pill behind it, so it reads over the cards it floats above.
-	var pill := StyleBoxFlat.new()
-	pill.bg_color = Color(0.06, 0.06, 0.08, 0.82)
-	pill.set_corner_radius_all(8)
-	pill.content_margin_left = 10
-	pill.content_margin_right = 10
-	pill.content_margin_top = 1
-	pill.content_margin_bottom = 2
-	label.add_theme_stylebox_override("normal", pill)
-	holder.add_child(label)
-	# Pop in, hold, fade out -- PANEL_FLASH_SEC in all.
-	label.modulate.a = 0.0
-	label.pivot_offset = label.get_combined_minimum_size() * 0.5
-	label.scale = Vector2(1.35, 1.35)
-	var tw: Tween = label.create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(label, "modulate:a", 1.0, 0.12)
-	tw.tween_property(label, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.chain().tween_interval(PANEL_FLASH_SEC - 0.6)
-	tw.chain().tween_property(label, "modulate:a", 0.0, 0.45)
-	tw.chain().tween_callback(label.queue_free)
+	while _money_burst_queue.size() < player_portraits.size():
+		_money_burst_queue.append([])
+		_money_burst_running.append(false)
+		_money_burst_shaking.append(false)
+	money_burst_log.append([pid, text, gain])
+	var q: Array = _money_burst_queue[pid]
+	if q.size() >= MONEY_BURST_QUEUE_MAX:
+		q.pop_front()   # a flood of changes: drop the oldest still waiting
+	q.append([text, gain])
+	if not _money_burst_running[pid]:
+		_run_money_bursts(pid)
+
+
+func _run_money_bursts(pid: int) -> void:
+	_money_burst_running[pid] = true
+	while not (_money_burst_queue[pid] as Array).is_empty():
+		var e: Array = (_money_burst_queue[pid] as Array).pop_front()
+		if bool(e[1]):
+			_money_burst_gain(pid, str(e[0]))
+		else:
+			_money_burst_loss(pid, str(e[0]))
+		await get_tree().create_timer(MONEY_BURST_GAP).timeout
+		if not is_instance_valid(self) or pid >= player_portraits.size():
+			return
+	_money_burst_running[pid] = false
+
+
+# A layer over the portrait's picture, drawn above the row's other contents.
+func _money_burst_layer(pid: int) -> Control:
+	var portrait: Control = player_portraits[pid]
+	var layer := Control.new()
+	layer.name = "MoneyBurst"
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.z_index = 20
+	layer.size = portrait.PICTURE_SIZE
+	portrait.add_child(layer)
+	return layer
+
+
+func _money_burst_label(text: String, col: Color, outline: Color, font_size: int, box: Vector2, layer: Control) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", col)
+	l.add_theme_color_override("font_outline_color", outline)
+	l.add_theme_constant_override("outline_size", 16 if font_size >= 50 else 14)
+	l.size = box
+	l.position = (layer.size - box) * 0.5
+	l.pivot_offset = box * 0.5
+	layer.add_child(l)
+	return l
+
+
+func _money_burst_loss(pid: int, text: String) -> void:
+	var layer: Control = _money_burst_layer(pid)
+	var col: Color = MONEY_BURST_LOSS
+	var flash := ColorRect.new()
+	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flash.color = Color(col.r, col.g, col.b, 0.85)
+	flash.size = layer.size
+	layer.add_child(flash)
+	var l: Label = _money_burst_label(text, Color.WHITE, col.darkened(0.6), 50, Vector2(220, 80), layer)
+	l.scale = Vector2(3.2, 3.2)
+	l.modulate.a = 0.0
+	var tw: Tween = layer.create_tween().set_parallel()
+	tw.tween_property(flash, "color:a", 0.0, 0.45).set_ease(Tween.EASE_OUT)
+	tw.tween_property(l, "modulate:a", 1.0, 0.06)
+	tw.tween_property(l, "scale", Vector2(0.88, 0.88), 0.09).set_ease(Tween.EASE_IN)
+	tw.chain().tween_property(l, "scale", Vector2.ONE, 0.08)
+	tw.chain().tween_interval(0.5)
+	tw.chain().tween_property(l, "scale", Vector2(1.5, 1.5), 0.2).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(l, "modulate:a", 0.0, 0.2)
+	tw.chain().tween_callback(layer.queue_free)
+	# The shake lands as the number does.
+	await get_tree().create_timer(0.09).timeout
+	if is_instance_valid(layer):
+		_money_burst_shake(pid, 7.0, 0.3)
+
+
+# Shakes the portrait (once at a time: overlapping bursts don't stack it).
+func _money_burst_shake(pid: int, amount: float, seconds: float) -> void:
+	if _money_burst_shaking[pid]:
+		return
+	_money_burst_shaking[pid] = true
+	var portrait: Control = player_portraits[pid]
+	var base: Vector2 = portrait.position
+	var t: float = 0.0
+	while t < seconds and is_instance_valid(portrait):
+		var k: float = 1.0 - t / seconds
+		portrait.position = base + Vector2(randf_range(-1, 1), randf_range(-1, 1)) * amount * k
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	if is_instance_valid(portrait):
+		portrait.position = base
+	_money_burst_shaking[pid] = false
+
+
+func _money_burst_gain(pid: int, text: String) -> void:
+	var layer: Control = _money_burst_layer(pid)
+	var col: Color = MONEY_BURST_GAIN
+	var glow := Panel.new()
+	glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(col.r, col.g, col.b, 0.25)
+	st.border_color = col
+	st.set_border_width_all(6)
+	st.shadow_color = Color(col.r, col.g, col.b, 0.9)
+	st.shadow_size = 18
+	glow.add_theme_stylebox_override("panel", st)
+	glow.size = layer.size
+	layer.add_child(glow)
+	for k in 2:
+		var r := MoneyRing.new()
+		r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		r.col = col
+		r.size = Vector2(400, 400)
+		r.position = (layer.size - r.size) * 0.5
+		layer.add_child(r)
+		var tr: Tween = r.create_tween().set_parallel()
+		tr.tween_interval(0.08 * k)
+		tr.chain().tween_property(r, "radius", 190.0, 0.4).set_ease(Tween.EASE_OUT)
+		tr.parallel().tween_property(r, "width", 0.0, 0.4)
+		tr.parallel().tween_property(r, "modulate:a", 0.0, 0.4)
+	var l: Label = _money_burst_label(text, col.lightened(0.35), Color(0.03, 0.03, 0.05), 52, Vector2(240, 80), layer)
+	var home_x: float = l.position.x
+	glow.create_tween().tween_property(glow, "modulate:a", 0.0, 0.7).set_delay(0.15)
+	# Glitchy flicker in...
+	for k in 6:
+		if not is_instance_valid(l):
+			return
+		l.visible = k % 2 == 0
+		l.position.x = home_x + randf_range(-10, 10)
+		await get_tree().create_timer(0.03).timeout
+	if not is_instance_valid(l):
+		return
+	l.visible = true
+	l.position.x = home_x
+	# ...hold, then shoot up and fade.
+	var tw: Tween = l.create_tween().set_parallel()
+	tw.tween_interval(0.45)
+	tw.chain().tween_property(l, "position:y", l.position.y - 90.0, 0.3).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(l, "modulate:a", 0.0, 0.3)
+	tw.parallel().tween_property(l, "scale", Vector2(0.7, 1.3), 0.3)
+	tw.chain().tween_callback(layer.queue_free)
 
 
 # --- Passing highlights ---------------------------------------------------
@@ -5076,6 +5303,7 @@ func _ai_trade_acceptable(ai_index: int) -> bool:
 
 func _end_trade() -> void:
 	_trading = false
+	_close_hand_viewer()
 	# However complicated the trade got, play always resumes on whoever's
 	# turn it actually was.
 	current_player = _trade_current_player
@@ -5813,9 +6041,16 @@ func _space_card_view(index: int) -> Control:
 	return _space_card_view_scaled(index, BUY_PROMPT_CARD_SCALE)
 
 
-func _space_card_view_scaled(index: int, card_scale: float) -> Control:
+# `compact`: the Players-panel version (see property_card.gd's card_view).
+func _space_card_view_scaled(index: int, card_scale: float, compact: bool = false) -> Control:
 	if index < 0 or index >= board.TOTAL_SPACES:
 		return null
+	var band: Color = board.COLOR_GROUP_COLORS.get("railroad", Color.BLACK)
+	if compact and index == 0:
+		# Terminus Station, held as a railroad.
+		asset_card.fill("Terminus", load("res://Magopoly Assets/Railroad.png"),
+			_railroad_card_lines(TERMINUS_RAILROAD_RENTS, _terminus_aware_price(0)))
+		return asset_card.card_view(card_scale, true, band)
 	var info: Dictionary = board.get_space_info(index)
 	var color_name: String = info.get("color", "")
 	var price: int = info.get("price", 0)
@@ -5823,14 +6058,438 @@ func _space_card_view_scaled(index: int, card_scale: float) -> Control:
 		property_card.fill(info.get("name", ""), board.COLOR_GROUP_COLORS.get(color_name, Color.GRAY),
 			info["rents"], price, board.HOUSE_COSTS_BY_COLOR.get(color_name, 0),
 			_mortgage_value(price), _unmortgage_value(price))
-		return property_card.card_view(card_scale)
+		return property_card.card_view(card_scale, compact)
 	if color_name == "railroad" and info.has("rents"):
 		asset_card.fill(info.get("name", ""), load(info.get("icon", "")), _railroad_card_lines(info["rents"], price))
-		return asset_card.card_view(card_scale)
+		return asset_card.card_view(card_scale, compact, band)
 	if color_name == "utility" and info.has("rent_multipliers"):
 		asset_card.fill(info.get("name", ""), load(info.get("icon", "")), _utility_card_lines(info["rent_multipliers"], price))
-		return asset_card.card_view(card_scale)
+		return asset_card.card_view(card_scale, compact, board.COLOR_GROUP_COLORS.get("utility", Color.GRAY))
 	return null
+
+
+
+
+# --- Players panel: portrait symbols ---------------------------------------
+# Spiral = Temporary Attunement, fire = ongoing enchantments on the player
+# (a Fated Ending waiting on them too), target = landmarks they own. Hovering
+# a symbol shows a panel: attunement per colour, or the card images with a
+# note under each -- who owns it and what's left of it.
+const SYMBOL_CARD_SIZE: Vector2 = Vector2(150, 210)
+var _symbol_popup: PanelContainer = null
+var _symbol_hover: Array = []   # [player_index, kind] while one is hovered
+
+
+# ["Pink +1", ...] as [text, color] pairs, board order of the colours.
+func _attunement_lines(i: int) -> Array:
+	var out: Array = []
+	for color_name in players[i].temp_attunement:
+		var count: int = int(players[i].temp_attunement[color_name])
+		if count <= 0:
+			continue
+		out.append(["%s: +%d" % [str(color_name).capitalize().replace("_", " "), count],
+			board.COLOR_GROUP_COLORS.get(color_name, Color.WHITE)])
+	return out
+
+
+func _left_text(n: int, one: String, many: String) -> String:
+	return "%d %s left" % [n, one if n == 1 else many]
+
+
+# [{spell, notes}] for the ongoing enchantments attached to player i.
+func _ongoing_cards(i: int) -> Array:
+	var out: Array = []
+	for e in _ongoing:
+		var shown_on: int = int(e["target"]) if int(e["target"]) != -1 else int(e["caster"])
+		if shown_on != i:
+			continue
+		var notes: Array[String] = ["Owned by %s" % PLAYER_NAMES[int(e["caster"])]]
+		var data: Dictionary = e["data"]
+		if data.has("space"):
+			notes.append("On " + _property_name(int(data["space"])))
+		elif data.has("color"):
+			notes.append(str(data["color"]).capitalize().replace("_", " "))
+		if int(e["rotations"]) > 0:
+			notes.append(_left_text(int(e["rotations"]), "rotation", "rotations"))
+		if int(e["triggers"]) > 0:
+			notes.append(_left_text(int(e["triggers"]), "activation", "activations"))
+		out.append({"spell": str(e["spell"]), "level": int(e["level"]), "notes": notes})
+	if not players[i].fated_ending.is_empty():
+		out.append({"spell": "Fated Ending", "level": int(players[i].fated_ending.get("level", 1)),
+			"notes": ["Owned by %s" % PLAYER_NAMES[i], "Waiting on the next roll"]})
+	return out
+
+
+# [{spell, notes}] for the landmarks player i owns (each Buried Treasure
+# token is its own entry).
+func _landmark_cards(i: int) -> Array:
+	var out: Array = []
+	for lm in _landmarks:
+		if int(lm["owner"]) != i:
+			continue
+		var notes: Array[String] = ["Owned by %s" % PLAYER_NAMES[i], "On " + _property_name(int(lm["space"]))]
+		if lm["data"].has("destination"):
+			notes.append("To " + _property_name(int(lm["data"]["destination"])))
+		if int(lm["triggers"]) > 0:
+			notes.append(_left_text(int(lm["triggers"]), "activation", "activations"))
+		if lm.get("token", false):
+			# A token, not a card: shown with the art of the spell that makes it.
+			notes.push_front("Buried Treasure token")
+			out.append({"spell": "Treasure Map", "level": 0, "notes": notes})
+		else:
+			out.append({"spell": str(lm["spell"]), "level": int(lm["level"]), "notes": notes})
+	return out
+
+
+func _on_portrait_symbol_hovered(kind: String, on: bool, _rect: Rect2, i: int) -> void:
+	if on:
+		_symbol_hover = [i, kind]
+	elif _symbol_hover == [i, kind]:
+		_symbol_hover = []
+	_refresh_symbol_popup()
+
+
+func _refresh_symbol_popup() -> void:
+	if _symbol_hover.is_empty() or not player_portraits[int(_symbol_hover[0])].symbol_visible(str(_symbol_hover[1])):
+		_symbol_hover = []
+		if _symbol_popup != null:
+			_symbol_popup.visible = false
+		return
+	var i: int = int(_symbol_hover[0])
+	var kind: String = str(_symbol_hover[1])
+	if _symbol_popup == null:
+		_symbol_popup = PanelContainer.new()
+		_symbol_popup.name = "SymbolPopup"
+		_symbol_popup.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_symbol_popup.top_level = true
+		_symbol_popup.z_index = 50
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(0.1, 0.1, 0.13, 0.97)
+		style.border_color = Color(0.45, 0.45, 0.52)
+		style.set_border_width_all(2)
+		style.set_corner_radius_all(8)
+		style.set_content_margin_all(14)
+		_symbol_popup.add_theme_stylebox_override("panel", style)
+		card_picker.get_parent().add_child(_symbol_popup)
+	for c in _symbol_popup.get_children():
+		_symbol_popup.remove_child(c)
+		c.queue_free()
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 10)
+	_symbol_popup.add_child(box)
+	var title := Label.new()
+	title.text = "%s -- %s" % [PLAYER_NAMES[i], PlayerPortrait.SYMBOL_TIPS[kind]]
+	title.add_theme_font_size_override("font_size", 20)
+	title.add_theme_color_override("font_color", PLAYER_COLORS[i])
+	box.add_child(title)
+	if kind == "jail":
+		var turns: int = int(players[i].jail_turns_left)
+		var l := Label.new()
+		l.text = "%d %s left in Jail" % [turns, "turn" if turns == 1 else "turns"]
+		l.add_theme_font_size_override("font_size", 22)
+		box.add_child(l)
+	elif kind == "attunement":
+		for line in _attunement_lines(i):
+			var l := Label.new()
+			l.text = line[0]
+			l.add_theme_font_size_override("font_size", 22)
+			l.add_theme_color_override("font_color", line[1])
+			box.add_child(l)
+	else:
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_theme_constant_override("separation", 14)
+		box.add_child(row)
+		for card in (_ongoing_cards(i) if kind == "ongoing" else _landmark_cards(i)):
+			var col := VBoxContainer.new()
+			col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			col.add_theme_constant_override("separation", 6)
+			var art := TextureRect.new()
+			art.texture = load(str(SpellData.SPELLS.get(card["spell"], {}).get("icon", ""))) if SpellData.SPELLS.has(card["spell"]) else CARDBACK_TEXTURE
+			art.custom_minimum_size = SYMBOL_CARD_SIZE
+			art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			col.add_child(art)
+			var note := Label.new()
+			note.text = ("Level %d\n" % int(card["level"]) if int(card["level"]) > 0 else "") + "\n".join(card["notes"])
+			note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			note.custom_minimum_size.x = SYMBOL_CARD_SIZE.x
+			note.add_theme_font_size_override("font_size", 15)
+			col.add_child(note)
+			row.add_child(col)
+	_symbol_popup.visible = true
+	_symbol_popup.reset_size()
+	_place_symbol_popup.call_deferred()
+
+
+# Under the hovered symbol (above it if there's no room), kept on screen.
+func _place_symbol_popup() -> void:
+	if _symbol_popup == null or not _symbol_popup.visible or _symbol_hover.is_empty():
+		return
+	_symbol_popup.reset_size()
+	var rect: Rect2 = player_portraits[int(_symbol_hover[0])].symbol_rect(str(_symbol_hover[1]))
+	var vp: Vector2 = get_viewport().get_visible_rect().size
+	var sz: Vector2 = _symbol_popup.size
+	var pos := Vector2(rect.position.x, rect.end.y + 8)
+	if pos.y + sz.y > vp.y - 8:
+		pos.y = rect.position.y - sz.y - 8
+	pos.x = clampf(pos.x, 8, vp.x - sz.x - 8)
+	pos.y = clampf(pos.y, 8, vp.y - sz.y - 8)
+	_symbol_popup.position = pos
+
+
+# --- Players panel: spell hand -------------------------------------------
+# Each hand is one face-down card with "xN" beside it. Clicking your own
+# opens the hand viewer: the whole hand face-up, Magic Forest style, where a
+# click casts or burns the card (or, during a trade, adds/removes it from the
+# offer). A trader can also open the other trader's hand during the trade to
+# see -- and take back out -- what they've offered; the rest stays face-down.
+const PANEL_HAND_CARD_SIZE: Vector2 = Vector2(70, 98)
+const CARD_PICKER_SCENE: PackedScene = preload("res://scenes/card_picker.tscn")
+var hand_viewer: PopupPanel = null
+var _hand_viewer_player: int = -1
+var _hand_viewer_token: int = 0
+
+
+func _build_hand_viewer() -> void:
+	hand_viewer = CARD_PICKER_SCENE.instantiate()
+	hand_viewer.name = "HandViewer"
+	card_picker.get_parent().add_child(hand_viewer)
+	hand_viewer.zoom_requested.connect(spell_card.show_card)
+	hand_viewer.cancel_button.text = "Close"
+	hand_viewer.hand_mode = true   # fixed-size, overlapping, scrolling row
+
+
+# Whether this screen may open `player_index`'s hand viewer.
+func _can_view_hand(player_index: int) -> bool:
+	if _hand_face_up(player_index):
+		return true
+	if not _trading or (player_index != _trader1 and player_index != _trader2):
+		return false
+	for viewer in _local_viewer_ids():
+		if viewer == _trader1 or viewer == _trader2:
+			return true
+	return false
+
+
+func _build_hand_stack(player_index: int) -> Control:
+	var hand: Array = players[player_index].spell_hand
+	var box := HBoxContainer.new()
+	box.name = "HandStack"
+	box.add_theme_constant_override("separation", 8)
+	box.mouse_filter = Control.MOUSE_FILTER_PASS
+	var back := TextureRect.new()
+	back.name = "HandCard"
+	back.texture = CARDBACK_TEXTURE
+	back.custom_minimum_size = PANEL_HAND_CARD_SIZE
+	back.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	back.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	back.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	if hand.is_empty():
+		back.modulate = Color(1, 1, 1, 0.3)
+	box.add_child(back)
+	var count := Label.new()
+	count.name = "HandCount"
+	count.text = "x%d" % hand.size()
+	count.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	count.add_theme_font_size_override("font_size", 28)
+	box.add_child(count)
+	var offered: int = 0
+	if _trading:
+		for k in hand.size():
+			if _spell_offered_in_trade(player_index, k):
+				offered += 1
+	if offered > 0:
+		var note := Label.new()
+		note.text = "%d offered" % offered
+		note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		note.add_theme_font_size_override("font_size", 16)
+		note.add_theme_color_override("font_color", Color(1.0, 0.82, 0.25))
+		box.add_child(note)
+	var focus: bool = false
+	if _tutorial_active:
+		for spell_name in hand:
+			if _tutorial_focus_spells.has(spell_name):
+				focus = true
+	if focus or offered > 0:
+		_add_trade_outline(back)
+	if _can_view_hand(player_index) and not hand.is_empty():
+		back.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		back.tooltip_text = "Show %s's spells" % PLAYER_NAMES[player_index] if not _hand_face_up(player_index) else "Show your spells"
+		back.gui_input.connect(func(event: InputEvent) -> void:
+			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+				_open_hand_viewer(player_index))
+	return box
+
+
+func _open_hand_viewer(player_index: int) -> void:
+	if hand_viewer == null or not _can_view_hand(player_index):
+		return
+	var hand: Array = players[player_index].spell_hand
+	if hand.is_empty():
+		return
+	_hand_viewer_player = player_index
+	_hand_viewer_token += 1
+	var token: int = _hand_viewer_token
+	var shown_hand: Array = hand.duplicate()
+	var entries: Array = []
+	for k in hand.size():
+		var face_up: bool = _spell_face_up(player_index, k)
+		var icon: Texture2D = load(SpellData.SPELLS.get(hand[k], {}).get("icon", "")) if face_up else CARDBACK_TEXTURE
+		var caption: String = ""
+		if _trading:
+			# Every card gets a caption line in a trade (blank if not offered)
+			# so the cards stay in line.
+			caption = "[color=#ffd140]Offered[/color]" if _spell_offered_in_trade(player_index, k) else " "
+		entries.append({"index": k, "icon": icon, "caption": caption})
+	var prompt: String
+	if _trading:
+		prompt = "Click a spell to add it to the offer or take it back out" if player_index == _trade_proposer \
+			else "%s's offered spells -- click one to take it back out" % PLAYER_NAMES[player_index]
+	elif _hand_face_up(player_index):
+		prompt = "%s's spells -- click one to cast or burn it" % PLAYER_NAMES[player_index]
+	else:
+		prompt = "%s's spells" % PLAYER_NAMES[player_index]
+	hand_viewer.open(prompt, entries, false, "", -2, false, true)
+	var picked: int = await hand_viewer.card_chosen
+	# Reopened (or closed) since: a newer call owns the viewer now.
+	if token != _hand_viewer_token:
+		return
+	_hand_viewer_player = -1
+	if picked < 0 or picked >= players[player_index].spell_hand.size():
+		return
+	# The hand changed while the viewer was up (a spell took a card, say):
+	# the index might point at a different spell now.
+	if players[player_index].spell_hand != shown_hand:
+		_toast("Your hand changed -- take another look.")
+		return
+	if not _spell_face_up(player_index, picked):
+		return
+	_on_spell_clicked(picked, player_index)
+	if _trading:
+		# Keep the viewer up while building the offer.
+		await get_tree().process_frame
+		if _trading:
+			_open_hand_viewer(player_index)
+
+
+# Closes the hand viewer (when what it shows stops being current).
+func _close_hand_viewer() -> void:
+	if hand_viewer != null and hand_viewer.visible:
+		_hand_viewer_player = -1
+		_hand_viewer_token += 1
+		hand_viewer.hide()
+
+
+# --- Players panel: property cards ---------------------------------------
+# Each player's properties as small copies of their cards, one stack per
+# colour group (railroads and utilities count as groups): every card but the
+# last shows only its banner. Left click = the old mini card's click (picking
+# in trades, mortgaging, spell targets); right click zooms the full card.
+const PANEL_CARD_SCALE: float = 0.24
+const PANEL_CARD_PEEK: float = 158.0 * PANEL_CARD_SCALE
+const MORTGAGED_WASH: Color = Color(1, 1, 1, 0.55)
+const MORTGAGED_TAG: Color = Color(0.78, 0.1, 0.1)
+
+
+func _panel_property_groups(player_index: int) -> Array:
+	var groups: Array = []
+	var by_color: Dictionary = {}
+	var shown: Array = players[player_index].owned_property_indices.duplicate()
+	# Cards still fading out of this player's hand keep their place meanwhile.
+	for g in _card_ghosts:
+		if int(g["pid"]) == player_index and not shown.has(int(g["idx"])):
+			shown.append(int(g["idx"]))
+	for space_index in shown:
+		var color_name: String = "railroad" if space_index == 0 else str(board.get_space_info(space_index).get("color", ""))
+		if not by_color.has(color_name):
+			by_color[color_name] = []
+			groups.append(by_color[color_name])
+		by_color[color_name].append(space_index)
+	for group in groups:
+		group.sort()
+	return groups
+
+
+func _build_property_stack(group: Array, player_index: int = -1) -> Control:
+	var stack := Control.new()
+	stack.name = "PropertyStack"
+	stack.mouse_filter = Control.MOUSE_FILTER_PASS
+	var card_size := Vector2.ZERO
+	for k in group.size():
+		var space_index: int = group[k]
+		var view: Control = _space_card_view_scaled(space_index, PANEL_CARD_SCALE, true)
+		if view == null:
+			continue
+		card_size = view.custom_minimum_size
+		view.position = Vector2(0, k * PANEL_CARD_PEEK)
+		view.size = card_size
+		view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for c in view.get_children():
+			_ignore_mouse_recursive(c)
+		stack.add_child(view)
+		if board.spaces[space_index].is_mortgaged:
+			var wash := ColorRect.new()
+			wash.color = MORTGAGED_WASH
+			wash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			wash.set_anchors_preset(Control.PRESET_FULL_RECT)
+			view.add_child(wash)
+			var tag := Label.new()
+			tag.text = "MORTGAGED"
+			tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			tag.add_theme_font_size_override("font_size", 10)
+			tag.add_theme_color_override("font_color", Color.WHITE)
+			var tag_style := StyleBoxFlat.new()
+			tag_style.bg_color = MORTGAGED_TAG
+			tag_style.set_corner_radius_all(3)
+			tag_style.content_margin_left = 4
+			tag_style.content_margin_right = 4
+			tag.add_theme_stylebox_override("normal", tag_style)
+			tag.position = Vector2(4, PANEL_CARD_PEEK - 15)
+			view.add_child(tag)
+		if _trading and (_trade1_offered.has(space_index) or _trade2_offered.has(space_index)):
+			_add_trade_outline(view)
+		# Fading out of (or into) this player's hand -- picks up where the
+		# fade had got to, since the panel is rebuilt often.
+		var ghost: Dictionary = _card_ghost(player_index, space_index)
+		if not ghost.is_empty():
+			var left: float = _fade_left(int(ghost["start"]))
+			view.modulate.a = left
+			view.create_tween().tween_property(view, "modulate:a", 0.0, left * CARD_FADE_SEC)
+			continue   # a ghost can't be clicked
+		var key: String = "%d:%d" % [player_index, space_index]
+		if _card_fade_in.has(key):
+			var left_in: float = _fade_left(int(_card_fade_in[key]))
+			if left_in <= 0.0:
+				_card_fade_in.erase(key)
+			else:
+				view.modulate.a = 1.0 - left_in
+				view.create_tween().tween_property(view, "modulate:a", 1.0, left_in * CARD_FADE_SEC)
+		# Clicks: a transparent layer over the card (later cards cover the
+		# lower part of earlier ones, so each card is clicked by its banner).
+		var hit := Control.new()
+		hit.set_anchors_preset(Control.PRESET_FULL_RECT)
+		hit.mouse_filter = Control.MOUSE_FILTER_STOP
+		hit.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		hit.tooltip_text = "Terminus" if space_index == 0 else str(board.get_space_info(space_index).get("name", ""))
+		hit.gui_input.connect(func(event: InputEvent) -> void:
+			if event is InputEventMouseButton and event.pressed:
+				if event.button_index == MOUSE_BUTTON_LEFT:
+					_on_space_clicked(space_index)
+				elif event.button_index == MOUSE_BUTTON_RIGHT:
+					_show_property_details(space_index))
+		view.add_child(hit)
+	stack.custom_minimum_size = card_size + Vector2(0, maxi(0, group.size() - 1) * PANEL_CARD_PEEK)
+	return stack
+
+
+func _ignore_mouse_recursive(node: Node) -> void:
+	if node is Control:
+		(node as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for c in node.get_children():
+		_ignore_mouse_recursive(c)
 
 
 func _utility_card_lines(multipliers: Array, price: int) -> Array[String]:
@@ -9960,95 +10619,33 @@ func _update_player_panels() -> void:
 		var hero_marker: String = ""
 		if GameState.hero_mode and GameState.player_heroes[i] != "":
 			hero_marker = " · %s" % Heroes.hero_name(GameState.player_heroes[i])
-		player_header_labels[i].text = "%s%s%s -- $%d" % [_player_display_name(i), hero_marker, pause_marker, players[i].money]
+		# Name and money live on the profile picture; the header line keeps
+		# the status that goes with the name (jail, bankrupt, hero, paused).
+		player_portraits[i].set_info(PLAYER_NAMES[i], players[i].money)
+		# Jail is the symbol on the picture now (hover for the turns left).
+		player_portraits[i].set_jailed(players[i].in_jail and not players[i].is_bankrupt)
+		var status: String = "" if players[i].in_jail and not players[i].is_bankrupt and not players[i].is_disconnected \
+			else _player_display_name(i).trim_prefix(PLAYER_NAMES[i]).strip_edges()
+		player_header_labels[i].text = "%s%s%s" % [status, hero_marker, pause_marker]
+		player_header_labels[i].text = player_header_labels[i].text.trim_prefix(" · ").strip_edges()
 		_style_player_row(i)
 
 		var flow: HFlowContainer = player_properties_flows[i]
 		for child in flow.get_children():
 			child.queue_free()
-		for space_index in players[i].owned_property_indices:
-			# A property offered in the trade being negotiated stays here too
-			# (its owner hasn't changed yet), outlined in gold.
-			var in_trade: bool = _trading and (_trade1_offered.has(space_index) or _trade2_offered.has(space_index))
-			var info: Dictionary = board.get_space_info(space_index)
-			# Space 0 held as a property = Terminus Station (a railroad card).
-			var is_terminus: bool = space_index == 0
-			var color_name: String = "railroad" if is_terminus else info.get("color", "")
-			var color: Color = board.COLOR_GROUP_COLORS.get(color_name, Color.GRAY)
-			var mc_name: String = "Terminus" if is_terminus else info.get("name", "")
-			var mini_card: Control = MINI_CARD_SCENE.instantiate()
-			flow.add_child(mini_card)
-			mini_card.setup(space_index, mc_name, color, board.spaces[space_index].house_count, board.spaces[space_index].is_mortgaged)
-			mini_card.card_clicked.connect(_on_space_clicked)
-			mini_card.card_right_clicked.connect(_show_property_details)
-			if in_trade:
-				_add_trade_outline(mini_card)
+		# One stack of card copies per colour group (an offered property in
+		# the trade being negotiated stays here, outlined in gold -- its owner
+		# hasn't changed yet).
+		for group in _panel_property_groups(i):
+			flow.add_child(_build_property_stack(group, i))
 
 		var spell_flow: HFlowContainer = player_spells_flows[i]
 		for child in spell_flow.get_children():
 			child.queue_free()
-		for hand_index in players[i].spell_hand.size():
-			# Same as properties above: an offered spell stays in the hand,
-			# outlined in gold.
-			var spell_in_trade: bool = _trading and ((i == _trader1 and _trade1_spells_offered.has(hand_index)) or (i == _trader2 and _trade2_spells_offered.has(hand_index)))
-			var spell_name: String = players[i].spell_hand[hand_index]
-			var spell_info: Dictionary = SpellData.SPELLS.get(spell_name, {})
-			var face_up: bool = _spell_face_up(i, hand_index)
-			var mini_spell: Control = MINI_SPELL_CARD_SCENE.instantiate()
-			spell_flow.add_child(mini_spell)
-			mini_spell.setup(hand_index, load(spell_info.get("icon", "")) if face_up else CARDBACK_TEXTURE, face_up)
-			mini_spell.card_clicked.connect(_on_spell_clicked.bind(i))
-			mini_spell.card_right_clicked.connect(_on_spell_right_clicked.bind(i))
-			if (_tutorial_active and _tutorial_focus_spells.has(spell_name)) or spell_in_trade:
-				mini_spell.set_highlight(true)
+		spell_flow.add_child(_build_hand_stack(i))
 
-		var attunement_flow: HFlowContainer = player_attunement_flows[i]
-		for child in attunement_flow.get_children():
-			child.queue_free()
-		for color_name in players[i].temp_attunement:
-			var count: int = players[i].temp_attunement[color_name]
-			if count <= 0:
-				continue
-			var chip := Label.new()
-			chip.text = "%s +%d" % [color_name.capitalize(), count]
-			chip.add_theme_color_override("font_color", board.COLOR_GROUP_COLORS.get(color_name, Color.WHITE))
-			attunement_flow.add_child(chip)
-		# Ongoing effects on this player, a pending Fated Ending, and their
-		# landmarks go on their own line under the cards -- hover for the
-		# card text. (The column to the right is Temporary Attunement only.)
-		var effects_flow: HFlowContainer = player_effects_flows[i]
-		for child in effects_flow.get_children():
-			child.queue_free()
-		var effect_count: int = 0
-		for e in _ongoing:
-			var shown_on: int = int(e["target"]) if int(e["target"]) != -1 else int(e["caster"])
-			if shown_on != i:
-				continue
-			var effect_chip: RichTextLabel = _spell_chip(str(e["spell"]), _ongoing_chip_text(e).substr(str(e["spell"]).length()))
-			effect_chip.tooltip_text = str(SpellData.SPELLS[e["spell"]]["levels"][int(e["level"])].get("description", ""))
-			effects_flow.add_child(effect_chip)
-			effect_count += 1
-		if not players[i].fated_ending.is_empty():
-			effects_flow.add_child(_spell_chip("Fated Ending", " (Level %d)" % int(players[i].fated_ending.get("level", 1))))
-			effect_count += 1
-		# This player's landmarks (Buried Treasures grouped into one line).
-		var treasure_spaces: Array[String] = []
-		for lm in _landmarks:
-			if int(lm["owner"]) != i:
-				continue
-			if lm.get("token", false):
-				treasure_spaces.append(_property_name(int(lm["space"])))
-				continue
-			var lm_chip: RichTextLabel = _spell_chip(str(lm["spell"]), _landmark_chip_suffix(lm))
-			lm_chip.tooltip_text = str(SpellData.SPELLS[lm["spell"]]["levels"][int(lm["level"])].get("description", ""))
-			effects_flow.add_child(lm_chip)
-			effect_count += 1
-		if not treasure_spaces.is_empty():
-			var treasure_chip: RichTextLabel = _spell_chip("Buried Treasure", " x%d" % treasure_spaces.size())
-			treasure_chip.tooltip_text = "Buried Treasure on: " + ", ".join(treasure_spaces)
-			effects_flow.add_child(treasure_chip)
-			effect_count += 1
-		effects_flow.visible = effect_count > 0
+		player_effects_flows[i].visible = false
+		player_portraits[i].set_symbols(_attunement_lines(i).size(), _ongoing_cards(i).size(), _landmark_cards(i).size())
 
 	if _trading:
 		_populate_trade_flow(trader1_flow, _trade1_offered)
@@ -10057,6 +10654,7 @@ func _update_player_panels() -> void:
 		_populate_trade_spell_flow(trader2_flow, _trader2, _trade2_spells_offered)
 
 	_update_spell_stack_display()
+	_refresh_symbol_popup()
 
 
 # ============================================================================
@@ -10801,6 +11399,8 @@ func _on_landmark_badge_clicked(index: int, spell: String) -> void:
 			or _picking_promised_land_property or _admin_picking_property or _trading:
 		_on_space_clicked(index)
 		return
+	if spell == "Buried Treasure":
+		spell = "Treasure Map"  # a token: zoom the card that makes it
 	_on_log_meta_clicked("spell:" + spell.uri_encode())
 
 

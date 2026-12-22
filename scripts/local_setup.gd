@@ -1,7 +1,14 @@
 extends Control
 
-# Local (hotseat) game setup: choose what each of the (up to 8) seats is, set
-# the testing toggles, and start. No networking -- see host_lobby.gd for that.
+# Local (hotseat) game setup, in pages:
+#   1  Players & Options -- what each of the (up to 8) seats is and its piece,
+#      then the mode options under an "Options" divider (hovering one says
+#      what it does, in the line below them),
+#   2  Expansions -- a large tile per unlocked expansion (expansion_grid.gd),
+#   3  Heroes -- only in Hero Mode: the hero selection screen (its own scene,
+#      hero_select.tscn, whose Back returns here to page 2 with everything as
+#      it was -- see GameState.local_setup_memory).
+# No networking -- see host_lobby.gd for that.
 
 const TYPE_LABELS: Array[String] = ["Human", "Computer", "Disabled"]
 const TYPE_VALUES: Array[GameState.PlayerType] = [
@@ -19,12 +26,16 @@ const LABEL_COLORS: Array[Color] = [
 # / spell cards to deal everyone a full opening hand).
 const BLITZSTART_MAX_PLAYERS: int = 4
 
-@onready var players_box: VBoxContainer = $VBox/PlayersScroll/Players
-@onready var start_button: Button = $VBox/ButtonRow/StartButton
+@onready var pages: Array[Control] = [$VBox/Pages/Page1, $VBox/Pages/Page2]
+@onready var steps_label: Label = $VBox/Steps
+@onready var players_box: VBoxContainer = $VBox/Pages/Page1/PlayersScroll/Players
+@onready var next_button: Button = $VBox/ButtonRow/NextButton
 @onready var back_button: Button = $VBox/ButtonRow/BackButton
-@onready var admin_checkbox: CheckBox = $VBox/OptionsRow/AdminModeCheckBox
-@onready var quickstart_checkbox: CheckBox = $VBox/OptionsRow/QuickstartModeCheckBox
-@onready var blitzstart_checkbox: CheckBox = $VBox/OptionsRow/BlitzstartModeCheckBox
+@onready var admin_checkbox: CheckBox = $VBox/Pages/Page1/OptionsRow/AdminModeCheckBox
+@onready var quickstart_checkbox: CheckBox = $VBox/Pages/Page1/OptionsRow/QuickstartModeCheckBox
+@onready var blitzstart_checkbox: CheckBox = $VBox/Pages/Page1/OptionsRow/BlitzstartModeCheckBox
+@onready var hero_mode_checkbox: CheckBox = $VBox/Pages/Page1/OptionsRow/HeroModeCheckBox
+@onready var mode_info: Label = $VBox/Pages/Page1/ModeInfo
 @onready var not_enough_players_dialog: AcceptDialog = $NotEnoughPlayersDialog
 @onready var blitzstart_limit_dialog: AcceptDialog = $BlitzStartLimitDialog
 
@@ -33,22 +44,109 @@ var type_options: Array[OptionButton] = []
 var marker_options: Array[OptionButton] = []
 # The seats that were in play at the last _refresh_markers().
 var _was_active: Array[int] = []
-var expansion_picker: ExpansionPicker
-var hero_mode_checkbox: CheckBox
+var expansion_picker: ExpansionGrid
+var _page: int = 0
 
 
 func _ready() -> void:
 	for i in GameState.MAX_PLAYERS:
 		type_options.append(_build_player_row(i))
 	_refresh_markers()
-	start_button.pressed.connect(_on_start_pressed)
-	back_button.pressed.connect(func(): get_tree().change_scene_to_file("res://scenes/start_menu.tscn"))
-	hero_mode_checkbox = _hero_mode_checkbox()
-	$VBox/OptionsRow.add_child(hero_mode_checkbox)
-	# Unlocked expansions, under the mode checkboxes.
-	expansion_picker = ExpansionPicker.new()
-	$VBox.add_child(expansion_picker)
-	$VBox.move_child(expansion_picker, $VBox/OptionsRow.get_index() + 1)
+	next_button.pressed.connect(_on_next_pressed)
+	back_button.pressed.connect(_on_back_pressed)
+	ModeOptions.wire([admin_checkbox, quickstart_checkbox, blitzstart_checkbox, hero_mode_checkbox], mode_info)
+	hero_mode_checkbox.toggled.connect(func(_on: bool) -> void: _show_page(_page))
+	expansion_picker = ExpansionGrid.new()
+	pages[1].add_child(expansion_picker)
+	# Back from hero selection: everything as it was, on the Expansions page.
+	if not GameState.local_setup_memory.is_empty():
+		_restore(GameState.local_setup_memory)
+		GameState.local_setup_memory = {}
+		_show_page(1)
+	else:
+		_show_page(0)
+
+
+func _show_page(page: int) -> void:
+	_page = page
+	for k in pages.size():
+		pages[k].visible = k == page
+	var names: Array[String] = ["Players & Options", "Expansions"]
+	if hero_mode_checkbox.button_pressed:
+		names.append("Heroes")
+	var parts: Array[String] = []
+	for k in names.size():
+		var part: String = "%d  %s" % [k + 1, names[k]]
+		parts.append("[ %s ]" % part if k == page else part)
+	steps_label.text = "   ·   ".join(parts)
+	back_button.text = "Back"
+	if page == 0:
+		next_button.text = "Next"
+	else:
+		next_button.text = "Next" if hero_mode_checkbox.button_pressed else "Start Game"
+
+
+func _on_back_pressed() -> void:
+	if _page == 0:
+		get_tree().change_scene_to_file("res://scenes/start_menu.tscn")
+	else:
+		_show_page(_page - 1)
+
+
+func _on_next_pressed() -> void:
+	if _page == 0:
+		if _check_players():
+			_show_page(1)
+	else:
+		_on_start_pressed()
+
+
+# 2+ players, and no more than BlitzStart allows. Says what's wrong if not.
+func _check_players() -> bool:
+	var active_count: int = 0
+	for i in type_options.size():
+		if _seat_active(i):
+			active_count += 1
+	if active_count < 2:
+		not_enough_players_dialog.popup_centered()
+		return false
+	if blitzstart_checkbox.button_pressed and active_count > BLITZSTART_MAX_PLAYERS:
+		blitzstart_limit_dialog.popup_centered()
+		return false
+	return true
+
+
+func _memory() -> Dictionary:
+	var types: Array = []
+	var markers: Array = []
+	for i in type_options.size():
+		types.append(type_options[i].selected)
+		markers.append(PlayerMarkers.selected(marker_options[i]))
+	return {
+		"types": types, "markers": markers,
+		"admin": admin_checkbox.button_pressed, "quick": quickstart_checkbox.button_pressed,
+		"blitz": blitzstart_checkbox.button_pressed, "hero": hero_mode_checkbox.button_pressed,
+		"expansions": expansion_picker.selected_ids(),
+	}
+
+
+func _restore(mem: Dictionary) -> void:
+	var types: Array = mem.get("types", [])
+	var markers: Array = mem.get("markers", [])
+	for i in mini(types.size(), type_options.size()):
+		type_options[i].selected = int(types[i])
+		if i < markers.size():
+			PlayerMarkers.select(marker_options[i], str(markers[i]))
+	_was_active.clear()
+	for i in type_options.size():
+		if _seat_active(i):
+			_was_active.append(i)
+	_refresh_markers()
+	admin_checkbox.button_pressed = bool(mem.get("admin", false))
+	quickstart_checkbox.button_pressed = bool(mem.get("quick", false))
+	blitzstart_checkbox.button_pressed = bool(mem.get("blitz", false))
+	hero_mode_checkbox.set_pressed_no_signal(bool(mem.get("hero", false)))
+	expansion_picker.set_selected(mem.get("expansions", []))
 
 
 func _build_player_row(index: int) -> OptionButton:
@@ -124,19 +222,11 @@ func _refresh_markers() -> void:
 
 func _on_start_pressed() -> void:
 	var types: Array[GameState.PlayerType] = []
-	var active_count: int = 0
 	for opt in type_options:
-		var type: GameState.PlayerType = TYPE_VALUES[opt.selected]
-		types.append(type)
-		if type != GameState.PlayerType.DISABLED:
-			active_count += 1
+		types.append(TYPE_VALUES[opt.selected])
 
-	if active_count < 2:
-		not_enough_players_dialog.popup_centered()
-		return
-
-	if blitzstart_checkbox.button_pressed and active_count > BLITZSTART_MAX_PLAYERS:
-		blitzstart_limit_dialog.popup_centered()
+	if not _check_players():
+		_show_page(0)
 		return
 
 	GameState.player_types = types
@@ -159,13 +249,11 @@ func _on_start_pressed() -> void:
 	GameState.online = false
 	GameState.hero_mode = hero_mode_checkbox.button_pressed
 	GameState.player_heroes = ["", "", "", "", "", "", "", ""] as Array[String]
-	# Hero Mode: everyone picks a hero first (hero_select starts the game).
-	get_tree().change_scene_to_file("res://scenes/hero_select.tscn" if GameState.hero_mode else "res://scenes/main.tscn")
-
-
-func _hero_mode_checkbox() -> CheckBox:
-	var box := CheckBox.new()
-	box.text = "Hero Mode"
-	box.tooltip_text = "Before the game starts, each player chooses a Hero with special effects."
-	box.add_theme_font_size_override("font_size", 24)
-	return box
+	# Hero Mode: everyone picks a hero first (hero_select starts the game,
+	# or comes back here with these choices).
+	if GameState.hero_mode:
+		GameState.local_setup_memory = _memory()
+		get_tree().change_scene_to_file("res://scenes/hero_select.tscn")
+	else:
+		GameState.local_setup_memory = {}
+		get_tree().change_scene_to_file("res://scenes/main.tscn")

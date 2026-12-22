@@ -51,7 +51,9 @@ func _ready() -> void:
 	# Coming back here means any previous online session is over.
 	Net.leave()
 	SettingsMenuScript.apply_saved()
-	local_game_button.pressed.connect(func(): _go("res://scenes/local_setup.tscn"))
+	local_game_button.pressed.connect(func():
+		GameState.local_setup_memory = {}   # a fresh setup, not the last one
+		_go("res://scenes/local_setup.tscn"))
 	host_game_button.pressed.connect(func(): _go("res://scenes/host_lobby.tscn"))
 	join_game_button.pressed.connect(func(): _go("res://scenes/join_menu.tscn"))
 	tutorial_button.pressed.connect(func() -> void: _go("res://scenes/tutorial_menu.tscn"))

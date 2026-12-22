@@ -49,13 +49,41 @@ func fill(asset_name: String, icon: Texture2D, lines: Array[String]) -> void:
 # A copy of this card's face (as last filled), without the Close button,
 # for showing inside another popup -- the buy prompt. White card panel
 # included; `scale` shrinks it, and the returned holder is sized to match.
-func card_view(scale_by: float) -> Control:
+#
+# `compact`: for the small cards in the Players panel -- the name moves into
+# a banner of `band_color` across the top (like a title deed's), big enough
+# to read when small and to show on a card stacked under another; the icon
+# shrinks to make room.
+const COMPACT_HEADER_H: float = 132.0
+const COMPACT_NAME_SIZE: int = 46
+
+
+func card_view(scale_by: float, compact: bool = false, band_color: Color = Color.BLACK) -> Control:
 	var face := PanelContainer.new()
 	var style: StyleBoxFlat = get_theme_stylebox("panel").duplicate()
 	style.set_content_margin_all(20)
 	face.add_theme_stylebox_override("panel", style)
 	var content: Control = $VBox.duplicate()
 	content.remove_child(content.get_node("CloseButton"))
+	if compact:
+		var nl: Label = content.get_node("NameLabel")
+		content.remove_child(nl)
+		var band := ColorRect.new()
+		band.color = band_color
+		band.custom_minimum_size = Vector2(0, COMPACT_HEADER_H)
+		nl.set_anchors_preset(Control.PRESET_FULL_RECT)
+		nl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		nl.add_theme_font_size_override("font_size", COMPACT_NAME_SIZE)
+		nl.add_theme_constant_override("line_spacing", -8)
+		nl.add_theme_color_override("font_color", Color.WHITE)
+		band.add_child(nl)
+		content.add_child(band)
+		content.move_child(band, 0)
+		var icon: TextureRect = content.get_node("IconRect")
+		icon.custom_minimum_size = Vector2(150, 150)
+		(content as VBoxContainer).add_theme_constant_override("separation", 10)
+		var body: VBoxContainer = content.get_node("BodyVBox")
+		body.add_theme_constant_override("separation", 8)
 	face.add_child(content)
 	face.size = Vector2(CARD_SIZE.x, CARD_SIZE.y - 60)
 	face.scale = Vector2(scale_by, scale_by)

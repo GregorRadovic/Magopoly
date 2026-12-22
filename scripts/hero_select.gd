@@ -39,7 +39,8 @@ func _ready() -> void:
 	back_button.pressed.connect(_on_back)
 	start_button.pressed.connect(_on_start)
 	if GameState.online:
-		back_button.text = "Leave"
+		# The host goes back to the lobby (with everyone); others leave.
+		back_button.text = "Back" if Net.hosting else "Leave"
 		Net.hero_state_updated.connect(_refresh)
 		Net.kicked.connect(_on_kicked)
 		start_button.visible = Net.hosting
@@ -199,14 +200,19 @@ func _on_start() -> void:
 		return
 	GameState.player_heroes = _local_picks.duplicate()
 	GameState.hero_mode = true
+	GameState.local_setup_memory = {}
 	get_tree().change_scene_to_file("res://scenes/main.tscn")
 
 
 func _on_back() -> void:
-	if GameState.online:
+	if GameState.online and Net.hosting:
+		# The host takes everyone back to the lobby's Expansions page.
+		Net.cancel_hero_select()
+	elif GameState.online:
 		Net.leave()
 		get_tree().change_scene_to_file("res://scenes/start_menu.tscn")
 	else:
+		# Back to the setup's Expansions page, choices kept (local_setup_memory).
 		get_tree().change_scene_to_file("res://scenes/local_setup.tscn")
 
 

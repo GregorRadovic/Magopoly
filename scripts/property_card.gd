@@ -48,13 +48,31 @@ func fill(property_name: String, header_color: Color, rents: Array, price: int, 
 # A copy of this card's face (as last filled), without the Close button,
 # for showing inside another popup -- the buy prompt. White card panel
 # included; `scale` shrinks it, and the returned holder is sized to match.
-func card_view(scale_by: float) -> Control:
+#
+# `compact`: for the small cards in the Players panel -- no "TITLE DEED" line
+# and a much bigger name in a taller banner, so the name stays readable at a
+# fraction of the size (and is all that shows of a card stacked under
+# another, see COMPACT_PEEK).
+const COMPACT_HEADER_H: float = 132.0
+const COMPACT_NAME_SIZE: int = 46
+const COMPACT_PEEK: float = 20.0 + COMPACT_HEADER_H + 6.0
+
+
+func card_view(scale_by: float, compact: bool = false) -> Control:
 	var face := PanelContainer.new()
 	var style: StyleBoxFlat = get_theme_stylebox("panel").duplicate()
 	style.set_content_margin_all(20)
 	face.add_theme_stylebox_override("panel", style)
 	var content: Control = $VBox.duplicate()
 	content.remove_child(content.get_node("CloseButton"))
+	if compact:
+		var header: ColorRect = content.get_node("HeaderPanel")
+		header.custom_minimum_size.y = COMPACT_HEADER_H
+		header.get_node("HeaderVBox/TitleDeedLabel").visible = false
+		var nl: Label = header.get_node("HeaderVBox/NameLabel")
+		nl.add_theme_font_size_override("font_size", COMPACT_NAME_SIZE)
+		nl.add_theme_constant_override("line_spacing", -8)
+		(content as VBoxContainer).add_theme_constant_override("separation", 10)
 	face.add_child(content)
 	face.size = Vector2(CARD_SIZE.x, CARD_SIZE.y - 60)
 	face.scale = Vector2(scale_by, scale_by)

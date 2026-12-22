@@ -76,6 +76,23 @@ const SPACE_DATA: Dictionary = {
 }
 
 # Maps a property's SPACE_DATA "color" string to the actual banner Color.
+# Pictures for the picture tiles, by space name, or by type/colour group for
+# every space of that kind (a name entry wins). A missing file just leaves
+# the picture area blank. Icons/Board holds copies of the asset pictures with
+# the white backgrounds taken out, and the art cropped from the Magic Forest
+# and Spell Shop cards (the originals are untouched).
+const SPACE_PICTURES: Dictionary = {
+	"Electric Company": "res://Magopoly Assets/Icons/Board/Electric.png",
+	"Water Works": "res://Magopoly Assets/Icons/Board/Waterworks.png",
+	"railroad": "res://Magopoly Assets/Icons/Board/Railroad.png",
+	"Income Tax": "res://Magopoly Assets/Icons/Board/Income Tax.png",
+	"Luxury Tax": "res://Magopoly Assets/Icons/Board/Luxury Tax.png",
+	"magic_forest": "res://Magopoly Assets/Icons/Board/Magic Forest Art.png",
+	"spell_shop": "res://Magopoly Assets/Icons/Board/Spell Shop Art.png",
+}
+# Types whose picture covers the whole tile, with no name or price.
+const FULL_PICTURE_TYPES: Array[String] = ["magic_forest", "spell_shop"]
+
 const COLOR_GROUP_COLORS: Dictionary = {
 	"brown": Color(0.545, 0.271, 0.075),
 	"sky_blue": Color(0.667, 0.878, 0.980),
@@ -158,6 +175,15 @@ func _generate_board() -> void:
 		var space_type: String = info.get("type", "")
 		if space_type == "magic_forest" or space_type == "spell_shop":
 			space.special_marker = space_type
+		# Taxes, railroads, utilities, Magic Forest and Spell Shop: name on
+		# top, price on the bottom, a picture between (SPACE_PICTURES).
+		if space_type in ["tax", "magic_forest", "spell_shop"] or color_name in ["railroad", "utility"]:
+			space.picture_layout = true
+			space.picture_fills_tile = space_type in FULL_PICTURE_TYPES
+			var pic: String = str(SPACE_PICTURES.get(info.get("name", ""),
+				SPACE_PICTURES.get(space_type, SPACE_PICTURES.get(color_name, ""))))
+			if pic != "" and ResourceLoader.exists(pic):
+				space.space_picture = load(pic)
 		var price: int = info.get("price", 0)
 		if price > 0:
 			space.price_text = "$%d" % price

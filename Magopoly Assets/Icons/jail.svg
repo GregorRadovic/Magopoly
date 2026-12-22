@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Jail bars, for the player panel portrait while a player is in Jail. -->
+  <rect x="4" y="4" width="56" height="56" rx="8" fill="#f2a516" stroke="#7a4f00" stroke-width="3"/>
+  <rect x="10" y="12" width="44" height="6" fill="#3a3a42"/>
+  <rect x="10" y="46" width="44" height="6" fill="#3a3a42"/>
+  <rect x="14" y="10" width="6" height="44" rx="2" fill="#3a3a42"/>
+  <rect x="29" y="10" width="6" height="44" rx="2" fill="#3a3a42"/>
+  <rect x="44" y="10" width="6" height="44" rx="2" fill="#3a3a42"/>
+</svg>

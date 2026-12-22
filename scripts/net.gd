@@ -83,6 +83,18 @@ var hero_picks: Array[String] = ["", "", "", "", "", "", "", ""]
 var pending_options: Dictionary = {}
 signal hero_state_updated
 
+# The lobby's pages, mirrored from the host to every joined player so they
+# see the same screen read-only: which page the host is on (0 = Players &
+# Options, 1 = Expansions), the host's unlocked expansions and which are
+# switched on, and the mode options ({admin, quick, blitz, hero}). Players
+# can join only while the host is on page 0.
+var lobby_page: int = 0
+var lobby_available: Array = []
+var lobby_expansions: Array = []
+var lobby_options: Dictionary = {}
+signal lobby_view_updated
+const JOIN_LATER: String = "The host is choosing expansions -- try again in a moment."
+
 # Host: the start-game config, kept so a reconnecting client can be handed
 # back into main.tscn with the same setup via _recv_start.
 var _started_types: Array = []
@@ -152,6 +164,10 @@ func leave() -> void:
 	hero_select_active = false
 	hero_picks = ["", "", "", "", "", "", "", ""] as Array[String]
 	marker_picks = PlayerMarkers.defaults()
+	lobby_page = 0
+	lobby_available = []
+	lobby_expansions = []
+	lobby_options = {}
 	_reset_slots()
 	peer_names = {1: my_name}
 	# reconnect_token / last_join_address deliberately survive -- a client that
@@ -188,6 +204,9 @@ func _register_client(client_name: String, token: String = "") -> void:
 	if hero_select_active:
 		_kick.rpc_id(id, "The game is starting -- heroes are being chosen.")
 		return
+	if lobby_page != 0:
+		_kick.rpc_id(id, JOIN_LATER)
+		return
 	peer_names[id] = client_name
 	peer_token[id] = token
 	var placed := -1
@@ -202,6 +221,7 @@ func _register_client(client_name: String, token: String = "") -> void:
 		peer_names.erase(id)
 		return
 	_broadcast_lobby()
+	_recv_lobby_view.rpc_id(id, lobby_page, lobby_available, lobby_expansions, lobby_options)
 	lobby_updated.emit()
 
 
@@ -317,6 +337,48 @@ func _recv_lobby(new_slots: Array, new_slot_peer: Array, new_names: Dictionary, 
 	for i in mini(markers.size(), SLOT_COUNT):
 		marker_picks[i] = str(markers[i])
 	lobby_updated.emit()
+
+
+# --- Lobby pages ---------------------------------------------------------
+
+# Host: the lobby's page / expansions / options changed -- show everyone.
+func set_lobby_view(page: int, available: Array, expansions: Array, options: Dictionary) -> void:
+	if not hosting:
+		return
+	lobby_page = page
+	lobby_available = available.duplicate()
+	lobby_expansions = expansions.duplicate()
+	lobby_options = options.duplicate()
+	_recv_lobby_view.rpc(page, available, expansions, options)
+	lobby_view_updated.emit()
+
+
+@rpc("authority", "reliable")
+func _recv_lobby_view(page: int, available: Array, expansions: Array, options: Dictionary) -> void:
+	lobby_page = page
+	lobby_available = available.duplicate()
+	lobby_expansions = expansions.duplicate()
+	lobby_options = options.duplicate()
+	lobby_view_updated.emit()
+
+
+# Host, from the hero screen's Back: everyone returns to the lobby's
+# Expansions page with the choices as they were.
+func cancel_hero_select() -> void:
+	if not hosting or not hero_select_active:
+		return
+	hero_select_active = false
+	hero_picks = ["", "", "", "", "", "", "", ""] as Array[String]
+	_recv_back_to_lobby.rpc(lobby_page, lobby_available, lobby_expansions, lobby_options)
+	get_tree().change_scene_to_file("res://scenes/host_lobby.tscn")
+
+
+@rpc("authority", "reliable")
+func _recv_back_to_lobby(page: int, available: Array, expansions: Array, options: Dictionary) -> void:
+	hero_select_active = false
+	hero_picks = ["", "", "", "", "", "", "", ""] as Array[String]
+	_recv_lobby_view(page, available, expansions, options)
+	get_tree().change_scene_to_file("res://scenes/join_menu.tscn")
 
 
 # --- Player markers ----------------------------------------------------

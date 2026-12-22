@@ -27,13 +27,13 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -440.0
-offset_top = -360.0
-offset_right = 440.0
-offset_bottom = 360.0
+offset_left = -700.0
+offset_top = -500.0
+offset_right = 700.0
+offset_bottom = 500.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/separation = 22
+theme_override_constants/separation = 18
 
 [node name="Header" type="Label" parent="VBox"]
 layout_mode = 2
@@ -41,67 +41,135 @@ theme_override_font_sizes/font_size = 56
 text = "Host Game"
 horizontal_alignment = 1
 
-[node name="AddressRow" type="HBoxContainer" parent="VBox"]
+[node name="Steps" type="Label" parent="VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "1  Players & Options   ·   2  Expansions"
+horizontal_alignment = 1
+
+[node name="Pages" type="Control" parent="VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Page1" type="VBoxContainer" parent="VBox/Pages"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 14
+
+[node name="AddressRow" type="HBoxContainer" parent="VBox/Pages/Page1"]
 layout_mode = 2
 size_flags_horizontal = 4
 theme_override_constants/separation = 12
 alignment = 1
 
-[node name="AddressLabel" type="Label" parent="VBox/AddressRow"]
+[node name="AddressLabel" type="Label" parent="VBox/Pages/Page1/AddressRow"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 22
 text = "Others join with:"
 
-[node name="AddressValue" type="LineEdit" parent="VBox/AddressRow"]
-layout_mode = 2
+[node name="AddressValue" type="LineEdit" parent="VBox/Pages/Page1/AddressRow"]
 custom_minimum_size = Vector2(260, 44)
+layout_mode = 2
 theme_override_font_sizes/font_size = 22
 editable = false
 alignment = 1
 
-[node name="CopyButton" type="Button" parent="VBox/AddressRow"]
-layout_mode = 2
+[node name="CopyButton" type="Button" parent="VBox/Pages/Page1/AddressRow"]
 custom_minimum_size = Vector2(120, 44)
+layout_mode = 2
 theme_override_font_sizes/font_size = 20
 text = "Copy"
 
-[node name="StatusLabel" type="Label" parent="VBox"]
+[node name="StatusLabel" type="Label" parent="VBox/Pages/Page1"]
+custom_minimum_size = Vector2(900, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 22
-text = ""
+size_flags_horizontal = 4
+theme_override_font_sizes/font_size = 20
 horizontal_alignment = 1
+autowrap_mode = 3
 
-[node name="SlotsScroll" type="ScrollContainer" parent="VBox"]
+[node name="SlotsScroll" type="ScrollContainer" parent="VBox/Pages/Page1"]
+custom_minimum_size = Vector2(900, 360)
 layout_mode = 2
-custom_minimum_size = Vector2(760, 340)
 size_flags_horizontal = 4
 horizontal_scroll_mode = 0
 
-[node name="Slots" type="VBoxContainer" parent="VBox/SlotsScroll"]
+[node name="Slots" type="VBoxContainer" parent="VBox/Pages/Page1/SlotsScroll"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 12
+theme_override_constants/separation = 10
 
-[node name="OptionsRow" type="HBoxContainer" parent="VBox"]
+[node name="OptionsDivider" type="HBoxContainer" parent="VBox/Pages/Page1"]
+custom_minimum_size = Vector2(900, 0)
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_constants/separation = 16
+
+[node name="LeftLine" type="HSeparator" parent="VBox/Pages/Page1/OptionsDivider"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+
+[node name="Label" type="Label" parent="VBox/Pages/Page1/OptionsDivider"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.78, 0.86, 1)
+theme_override_font_sizes/font_size = 24
+text = "Options"
+
+[node name="RightLine" type="HSeparator" parent="VBox/Pages/Page1/OptionsDivider"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+
+[node name="OptionsRow" type="HBoxContainer" parent="VBox/Pages/Page1"]
 layout_mode = 2
 size_flags_horizontal = 4
 theme_override_constants/separation = 30
 alignment = 1
 
-[node name="AdminModeCheckBox" type="CheckBox" parent="VBox/OptionsRow"]
+[node name="AdminModeCheckBox" type="CheckBox" parent="VBox/Pages/Page1/OptionsRow"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 24
 text = "Admin Mode"
 
-[node name="QuickstartModeCheckBox" type="CheckBox" parent="VBox/OptionsRow"]
+[node name="QuickstartModeCheckBox" type="CheckBox" parent="VBox/Pages/Page1/OptionsRow"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 24
 text = "Quickstart Mode"
 
-[node name="BlitzstartModeCheckBox" type="CheckBox" parent="VBox/OptionsRow"]
+[node name="BlitzstartModeCheckBox" type="CheckBox" parent="VBox/Pages/Page1/OptionsRow"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 24
 text = "BlitzStart Mode"
+
+[node name="HeroModeCheckBox" type="CheckBox" parent="VBox/Pages/Page1/OptionsRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "Hero Mode"
+
+[node name="ModeInfo" type="Label" parent="VBox/Pages/Page1"]
+custom_minimum_size = Vector2(900, 56)
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_colors/font_color = Color(0.7, 0.74, 0.82, 1)
+theme_override_font_sizes/font_size = 20
+text = "Hover over an option to see what it does."
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Page2" type="VBoxContainer" parent="VBox/Pages"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/separation = 18
 
 [node name="ButtonRow" type="HBoxContainer" parent="VBox"]
 layout_mode = 2
@@ -110,16 +178,21 @@ theme_override_constants/separation = 30
 alignment = 1
 
 [node name="BackButton" type="Button" parent="VBox/ButtonRow"]
-layout_mode = 2
 custom_minimum_size = Vector2(200, 68)
+layout_mode = 2
 theme_override_font_sizes/font_size = 28
 text = "Back"
 
-[node name="StartButton" type="Button" parent="VBox/ButtonRow"]
-layout_mode = 2
+[node name="NextButton" type="Button" parent="VBox/ButtonRow"]
 custom_minimum_size = Vector2(260, 68)
+layout_mode = 2
 theme_override_font_sizes/font_size = 28
-text = "Start Game"
+text = "Next"
+
+[node name="NotEnoughPlayersDialog" type="AcceptDialog" parent="."]
+title = "Not Enough Players"
+size = Vector2i(420, 150)
+dialog_text = "The game needs 2 or more players."
 
 [node name="BlitzStartLimitDialog" type="AcceptDialog" parent="."]
 title = "BlitzStart Limit"

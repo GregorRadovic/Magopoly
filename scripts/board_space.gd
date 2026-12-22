@@ -44,6 +44,35 @@ const TARGET_OUTLINE_COLOR: Color = Color(1.0, 0.08, 0.08)
 		special_marker = value
 		_update_special_marker()
 
+# Picture tiles (taxes, railroads, utilities, Magic Forest, Spell Shop): no
+# colour banner or corner marker -- the name sits in a strip at the tile's
+# top (as it reads), the price at its bottom, and `space_picture` fills the
+# space between (left empty until a picture is given). Set by board.gd.
+const PICTURE_NAME_H: float = 36.0
+const NAME_FONT_SIZE: int = 12
+
+@export var picture_layout: bool = false:
+	set(value):
+		picture_layout = value
+		_apply_layout()
+		_update_banner()
+		_update_special_marker()
+
+@export var space_picture: Texture2D = null:
+	set(value):
+		space_picture = value
+		_update_space_picture()
+
+# The picture covers the whole tile instead (no name or price shown): Magic
+# Forest and Spell Shop. Set by board.gd.
+@export var picture_fills_tile: bool = false:
+	set(value):
+		picture_fills_tile = value
+		_apply_layout()
+		_update_label()
+
+var _picture_rect: TextureRect = null
+
 # A full-tile picture that stands in for the name text (GO uses the Go
 # asset; the GO corner swaps to the Terminus 2 asset while Terminus is in
 # play). null = ordinary text tile.
@@ -195,6 +224,12 @@ func _build_piece_layer() -> void:
 	piece_layer.name = "PieceLayer"
 	piece_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(piece_layer)
+	_picture_rect = TextureRect.new()
+	_picture_rect.name = "SpacePicture"
+	_picture_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_picture_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_picture_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	piece_layer.add_child(_picture_rect)
 	for k in MAX_HOUSES_SHOWN:
 		var icon := TextureRect.new()
 		icon.texture = HOUSE_TEXTURE
@@ -227,6 +262,7 @@ func _position_piece_layer() -> void:
 	_set_rect(piece_layer, c.x - rs.x * 0.5, c.y - rs.y * 0.5, c.x + rs.x * 0.5, c.y + rs.y * 0.5)
 	piece_layer.pivot_offset = rs * 0.5
 	piece_layer.rotation = 0.0 if is_corner else _side_rotation()
+	_layout_space_picture()
 	_layout_houses()
 	_layout_landmark_cards()
 
@@ -252,6 +288,30 @@ func _layout_houses() -> void:
 		else:
 			y = BORDER + BANNER_H + 1.0               # just under it
 		_set_rect(icon, x, y, x + HOUSE_W, y + HOUSE_H)
+
+
+# The picture area of a picture tile, in the tile's reading frame: under the
+# name strip, above the price.
+func _layout_space_picture() -> void:
+	if not _picture_rect:
+		return
+	var rs: Vector2 = _reading_size()
+	if picture_fills_tile:
+		_set_rect(_picture_rect, BORDER, BORDER, rs.x - BORDER, rs.y - BORDER)
+		_picture_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		_picture_rect.clip_contents = true
+	else:
+		var pad: float = BORDER + 3.0
+		_set_rect(_picture_rect, pad, BORDER + PICTURE_NAME_H, rs.x - pad, rs.y - BORDER - PRICE_H - 2.0)
+		_picture_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		_picture_rect.clip_contents = false
+	_update_space_picture()
+
+
+func _update_space_picture() -> void:
+	if _picture_rect:
+		_picture_rect.texture = space_picture
+		_picture_rect.visible = picture_layout and space_picture != null
 
 
 # How far the name sits from the banner edge: below the banner, and below the
@@ -311,7 +371,9 @@ func set_landmarks(items: Array) -> void:
 		style.set_corner_radius_all(2)
 		card.add_theme_stylebox_override("panel", style)
 		var art := TextureRect.new()
-		var icon_path: String = str(SpellData.SPELLS.get(spell, {}).get("icon", ""))
+		# Buried Treasure is a token with no card of its own: Treasure Map's art.
+		var art_spell: String = "Treasure Map" if spell == "Buried Treasure" else spell
+		var icon_path: String = str(SpellData.SPELLS.get(art_spell, {}).get("icon", ""))
 		if icon_path != "" and ResourceLoader.exists(icon_path):
 			art.texture = load(icon_path)
 		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -625,6 +687,15 @@ func _position_name_label() -> void:
 		# No colour strip or price -- just a centred square, tilted 45 deg.
 		var m: float = BORDER + 4.0
 		area = Rect2(m, m, w - 2.0 * m, h - 2.0 * m)
+	elif picture_layout:
+		# The name strip along the tile's top as it reads (the inner edge,
+		# where a property's colour banner would be).
+		var n: float = PICTURE_NAME_H
+		match board_side:
+			0: area = Rect2(1.0, BORDER, w - 2.0, n)
+			2: area = Rect2(1.0, h - BORDER - n, w - 2.0, n)
+			1: area = Rect2(w - BORDER - n, 1.0, n, h - 2.0)
+			_: area = Rect2(BORDER, 1.0, n, h - 2.0)
 	else:
 		match board_side:
 			0: area = Rect2(1.0, b, w - 2.0, h - b - p)
@@ -641,6 +712,39 @@ func _position_name_label() -> void:
 	_set_rect(label, c.x - lw * 0.5, c.y - lh * 0.5, c.x + lw * 0.5, c.y + lh * 0.5)
 	label.pivot_offset = Vector2(lw * 0.5, lh * 0.5)
 	label.rotation = _side_rotation()
+	_fit_picture_name(lw, lh)
+
+
+# A picture tile's name must fit its strip: shrink the font until the longest
+# word fits across and every line fits in the strip's height.
+func _fit_picture_name(lw: float, lh: float) -> void:
+	if not picture_layout or is_corner:
+		label.remove_theme_font_size_override("font_size")
+		label.add_theme_font_size_override("font_size", NAME_FONT_SIZE)
+		label.remove_theme_constant_override("line_spacing")
+		return
+	var font: Font = label.get_theme_font("font")
+	var words: PackedStringArray = label.text.split(" ", false)
+	var fs: int = NAME_FONT_SIZE
+	while fs > 8:
+		var widest: float = 0.0
+		for wd in words:
+			widest = maxf(widest, font.get_string_size(wd, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+		var lines: int = 1
+		var line_w: float = 0.0
+		var space_w: float = font.get_string_size(" ", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		for wd in words:
+			var ww: float = font.get_string_size(wd, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+			if line_w > 0.0 and line_w + space_w + ww > lw - 4.0:
+				lines += 1
+				line_w = ww
+			else:
+				line_w += (space_w if line_w > 0.0 else 0.0) + ww
+		if widest <= lw - 4.0 and lines * font.get_height(fs) <= lh + 2.0:
+			break
+		fs -= 1
+	label.add_theme_font_size_override("font_size", fs)
+	label.add_theme_constant_override("line_spacing", -2)
 
 
 func _update_price() -> void:
@@ -652,7 +756,7 @@ func _update_price() -> void:
 func _update_label() -> void:
 	if label:
 		label.text = label_text if label_text != "" else str(index)
-		label.visible = tile_texture == null
+		label.visible = tile_texture == null and not (picture_layout and picture_fills_tile)
 
 
 func _update_tile_image() -> void:
@@ -660,12 +764,12 @@ func _update_tile_image() -> void:
 		tile_image.texture = tile_texture
 		tile_image.visible = tile_texture != null
 	if label:
-		label.visible = tile_texture == null
+		label.visible = tile_texture == null and not (picture_layout and picture_fills_tile)
 
 
 func _update_banner() -> void:
 	if banner:
-		banner.color = banner_color
+		banner.color = Color(0, 0, 0, 0) if picture_layout else banner_color
 
 
 func _update_house_display() -> void:
@@ -754,6 +858,9 @@ func set_owner_banner(new_owner_id: int, owner_color: Color) -> void:
 
 func _update_special_marker() -> void:
 	if not special_marker_label:
+		return
+	if picture_layout:
+		special_marker_label.visible = false  # the picture says what it is
 		return
 	match special_marker:
 		"magic_forest":

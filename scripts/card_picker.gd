@@ -51,6 +51,23 @@ var _backdrop: ColorRect = null
 var reveal_step_sec: float = 0.5
 var _revealing: bool = false
 
+# Hand mode (the player's hand viewer, main.gd's hand_viewer): the cards are
+# always the size a hand of HAND_SIZE_REF gets in a large picker, laid in one
+# overlapping row -- each card covers its left neighbour by HAND_OVERLAP of a
+# card's width -- fanned in a shallow arc (HAND_FAN_DEG from the first card to
+# the last, the ends dipping HAND_FAN_SAG lower than the middle), that scrolls
+# sideways when it's wider than the window. The card under the mouse grows a
+# little (HAND_HOVER_SCALE) and comes to the front. Set once, by whoever owns
+# the picker.
+var hand_mode: bool = false
+const HAND_SIZE_REF: int = 6
+const HAND_OVERLAP: float = 1.0 / 6.0
+const HAND_FAN_DEG: float = 10.0
+const HAND_FAN_SAG: float = 16.0
+const HAND_HOVER_SCALE: float = 1.1
+const HAND_CAPTION_FONT: int = 28
+const HAND_CAPTION_H: float = 44.0
+
 @onready var prompt_label: Label = $VBox/PromptLabel
 @onready var card_container: HFlowContainer = $VBox/CardScroll/CardContainer
 @onready var skip_button: Button = $VBox/ButtonRow/SkipButton
@@ -137,6 +154,10 @@ func _do_open(prompt: String, entries: Array, mandatory: bool, skip_text: String
 		if str(e.get("caption", "")) != "":
 			has_caption = true
 			break
+	if hand_mode and _large:
+		_open_hand(entries, has_caption, answered_box)
+		return
+	(get_node("VBox/CardScroll") as ScrollContainer).horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var card_size: Vector2 = _card_size(entries.size(), has_caption) if _large else Vector2(70.0, 98.0)
 	if _large:
 		_large_size = _large_popup_size(card_size, entries.size(), has_caption)
@@ -178,6 +199,86 @@ func _do_open(prompt: String, entries: Array, mandatory: bool, skip_text: String
 	set_process(_mandatory or _sticky)
 	if not held_back.is_empty():
 		_reveal(held_back, answered_box)
+
+
+# Hand mode's layout (see hand_mode): one overlapping row of fixed-size
+# cards, scrolling sideways if need be. Each card sits in a holder so it can
+# grow from its bottom edge and be raised above its neighbours on hover.
+func _open_hand(entries: Array, has_caption: bool, answered_box: Array) -> void:
+	var card_size: Vector2 = _card_size(HAND_SIZE_REF, false)
+	var step: float = card_size.x * (1.0 - HAND_OVERLAP)
+	var count: int = maxi(entries.size(), 1)
+	var cap_h: float = HAND_CAPTION_H if has_caption else 0.0
+	# Room above the cards for one to grow into, and a little at the sides.
+	var grow_room: Vector2 = card_size * (HAND_HOVER_SCALE - 1.0)
+	var row_w: float = card_size.x + step * (count - 1) + grow_room.x
+	var row_h: float = card_size.y + grow_room.y + HAND_FAN_SAG + 8.0 + cap_h
+	var row := Control.new()
+	row.name = "HandRow"
+	row.custom_minimum_size = Vector2(row_w, row_h)
+	row.mouse_filter = Control.MOUSE_FILTER_PASS
+	card_container.add_child(row)
+
+	var scroll: ScrollContainer = get_node("VBox/CardScroll")
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	var vp: Vector2 = Vector2(get_tree().root.get_visible_rect().size)
+	var max_w: float = vp.x * 0.92
+	# A scroll bar under the row when it doesn't fit.
+	var bar_h: float = 24.0 if row_w + 80.0 > max_w else 0.0
+	# Wide enough for the prompt and buttons even with only a card or two.
+	var font: Font = prompt_label.get_theme_font("font")
+	var prompt_w: float = font.get_string_size(prompt_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x + 80.0
+	var min_w: float = maxf(prompt_w, 640.0)
+	_large_size = Vector2i(roundi(clampf(row_w + 80.0, min_w, max_w)), roundi(minf(vp.y * 0.92, row_h + bar_h + LARGE_CHROME_H)))
+	_show_popup()
+
+	for k in entries.size():
+		var entry: Dictionary = entries[k]
+		var holder := Control.new()
+		holder.mouse_filter = Control.MOUSE_FILTER_PASS
+		# Along the fan: -1 at the left end, 0 in the middle, +1 at the right.
+		var t: float = 0.0 if entries.size() <= 1 else (float(k) / (entries.size() - 1)) * 2.0 - 1.0
+		holder.position = Vector2(grow_room.x * 0.5 + step * k, grow_room.y + 4.0 + HAND_FAN_SAG * t * t)
+		holder.size = Vector2(card_size.x, card_size.y + cap_h)
+		holder.pivot_offset = Vector2(card_size.x * 0.5, card_size.y)
+		holder.rotation = deg_to_rad(HAND_FAN_DEG * 0.5 * t)
+		row.add_child(holder)
+		var mini: Control = MINI_CARD_SCENE.instantiate()
+		mini.custom_minimum_size = card_size
+		mini.size = card_size
+		holder.add_child(mini)
+		var caption: String = str(entry.get("caption", ""))
+		if caption.strip_edges() != "":
+			var label := RichTextLabel.new()
+			label.bbcode_enabled = true
+			label.fit_content = true
+			label.scroll_active = false
+			label.autowrap_mode = TextServer.AUTOWRAP_OFF
+			label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			label.position = Vector2(0, card_size.y + 4)
+			label.size = Vector2(card_size.x * (1.0 - HAND_OVERLAP), HAND_CAPTION_H)
+			label.add_theme_font_size_override("normal_font_size", HAND_CAPTION_FONT)
+			label.add_theme_font_size_override("bold_font_size", HAND_CAPTION_FONT)
+			label.text = "[center]%s[/center]" % caption
+			holder.add_child(label)
+		mini.setup(entry["index"], entry["icon"])
+		mini.card_clicked.connect(_on_pick.bind(answered_box))
+		mini.card_right_clicked.connect(_on_zoom.bind(entry["icon"]))
+		# The card's ClickArea is what the mouse actually lands on.
+		mini.click_area.mouse_entered.connect(_hand_hover.bind(holder, true))
+		mini.click_area.mouse_exited.connect(_hand_hover.bind(holder, false))
+
+	popup_hide.connect(_on_popup_hide.bind(answered_box), CONNECT_ONE_SHOT)
+	set_process(_mandatory or _sticky)
+
+
+# The hovered card grows a little and draws above everything covering it.
+func _hand_hover(holder: Control, on: bool) -> void:
+	if not is_instance_valid(holder):
+		return
+	holder.z_index = 10 if on else 0
+	var tw: Tween = holder.create_tween()
+	tw.tween_property(holder, "scale", Vector2.ONE * (HAND_HOVER_SCALE if on else 1.0), 0.1).set_ease(Tween.EASE_OUT)
 
 
 # Deals the held-back cards in one at a time: each pops in (fade + grow)
