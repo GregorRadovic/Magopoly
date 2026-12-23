@@ -83,6 +83,12 @@ GitHub workflow.
   term (Knockout Punch, Cramped Cell, Bribe the Guards).
 - `passing_tests.tscn` -- passing highlights: which tiles / players light up
   as a token passes them, for both kinds of walk.
-- `panel_flash_tests.tscn` -- money and property changes flash on that
-  player's panel row ("+$200" / "gained X" green, "-$8" / "lost X" red),
-  separately per change, and not for Undo.
+- `panel_flash_tests.tscn` -- money changes burst on that player's portrait
+  (red slam for a loss, green shockwave for a gain), separately per change,
+  and not for Undo; property cards fade in / out, and the Unowned count
+  ticks up halfway through a card going back to the bank.
+- `hand_view_tests.tscn` -- your always-visible hand (bottom right): the
+  right cards, a click casts, a click in a trade offers / takes back, the
+  face-down pile on your row does nothing, name tabs with two humans at one
+  screen; and clicking outside an optional card picker closes it and takes
+  the blur down. Uses real mouse clicks.

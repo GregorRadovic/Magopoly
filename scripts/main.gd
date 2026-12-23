@@ -851,7 +851,7 @@ func _ready() -> void:
 	trader1_money_edit.text_changed.connect(_on_trade_money_changed)
 	trader2_money_edit.text_changed.connect(_on_trade_money_changed)
 	card_picker.zoom_requested.connect(spell_card.show_card)
-	_build_hand_viewer()
+	_build_hand_panel()
 	_seat_pause_option.resize(players.size())
 	_seat_pause_option.fill(PAUSE_MANUAL)
 	_pause_option = pause_settings_menu.pause_option
@@ -5303,7 +5303,6 @@ func _ai_trade_acceptable(ai_index: int) -> bool:
 
 func _end_trade() -> void:
 	_trading = false
-	_close_hand_viewer()
 	# However complicated the trade got, play always resumes on whoever's
 	# turn it actually was.
 	current_player = _trade_current_player
@@ -6240,38 +6239,149 @@ func _place_symbol_popup() -> void:
 	_symbol_popup.position = pos
 
 
-# --- Players panel: spell hand -------------------------------------------
-# Each hand is one face-down card with "xN" beside it. Clicking your own
-# opens the hand viewer: the whole hand face-up, Magic Forest style, where a
-# click casts or burns the card (or, during a trade, adds/removes it from the
-# offer). A trader can also open the other trader's hand during the trade to
-# see -- and take back out -- what they've offered; the rest stays face-down.
+# --- Spell hands --------------------------------------------------------------
+# Each player's row in the Players panel shows their hand as one face-down
+# card with "xN" beside it (not clickable). Your own hand is always on show,
+# face-up and fanned, in the hand panel at the bottom right, below the
+# Players panel (HandFan): hover a card to lift it, click it to cast or burn
+# it -- or, while a trade is open, to add it to the offer or take it back
+# out (offered cards are outlined in gold) -- and right-click to zoom.
+#
+# Whose hand that is: online, your seat's. At one screen (hotseat), the
+# current player's if they're human, otherwise the last human's to have had
+# the turn; with more than one human here, name tabs above the hand switch
+# between them (e.g. to answer with a spell, or to offer cards in a trade).
 const PANEL_HAND_CARD_SIZE: Vector2 = Vector2(70, 98)
-const CARD_PICKER_SCENE: PackedScene = preload("res://scenes/card_picker.tscn")
-var hand_viewer: PopupPanel = null
-var _hand_viewer_player: int = -1
-var _hand_viewer_token: int = 0
+const HAND_PANEL_TOP: float = 772.0
+const HAND_CARD_SIZE: Vector2 = Vector2(140, 196)
+var hand_panel: Panel = null
+var _hand_fan: HandFan = null
+var _hand_title: Label = null
+var _hand_tabs: HBoxContainer = null
+var _hand_owner: int = -1        # whose hand the panel shows
+var _hand_owner_turn: int = -1   # the current player when _hand_owner was last picked
 
 
-func _build_hand_viewer() -> void:
-	hand_viewer = CARD_PICKER_SCENE.instantiate()
-	hand_viewer.name = "HandViewer"
-	card_picker.get_parent().add_child(hand_viewer)
-	hand_viewer.zoom_requested.connect(spell_card.show_card)
-	hand_viewer.cancel_button.text = "Close"
-	hand_viewer.hand_mode = true   # fixed-size, overlapping, scrolling row
+func _build_hand_panel() -> void:
+	var players_panel: Panel = $UI/PlayersPanel
+	var bottom: float = players_panel.offset_bottom
+	players_panel.offset_bottom = HAND_PANEL_TOP - 10.0
+	var vbox: VBoxContainer = players_panel.get_node("VBox")
+	vbox.offset_bottom = players_panel.offset_bottom - players_panel.offset_top - 28.0
+	hand_panel = Panel.new()
+	hand_panel.name = "HandPanel"
+	hand_panel.add_theme_stylebox_override("panel", players_panel.get_theme_stylebox("panel"))
+	hand_panel.offset_left = players_panel.offset_left
+	hand_panel.offset_right = players_panel.offset_right
+	hand_panel.offset_top = HAND_PANEL_TOP
+	hand_panel.offset_bottom = maxf(bottom, 1072.0)
+	players_panel.get_parent().add_child(hand_panel)
+	players_panel.get_parent().move_child(hand_panel, players_panel.get_index() + 1)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.position = Vector2(20, 8)
+	box.size = Vector2(hand_panel.offset_right - hand_panel.offset_left - 40, hand_panel.offset_bottom - HAND_PANEL_TOP - 12)
+	hand_panel.add_child(box)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 14)
+	box.add_child(head)
+	_hand_title = Label.new()
+	_hand_title.add_theme_font_size_override("font_size", 20)
+	head.add_child(_hand_title)
+	_hand_tabs = HBoxContainer.new()
+	_hand_tabs.add_theme_constant_override("separation", 6)
+	head.add_child(_hand_tabs)
+	_hand_fan = HandFan.new()
+	_hand_fan.name = "HandFan"
+	_hand_fan.card_size = HAND_CARD_SIZE
+	_hand_fan.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(_hand_fan)
+	_hand_fan.card_clicked.connect(func(k: int) -> void:
+		if _hand_owner >= 0:
+			_on_spell_clicked(k, _hand_owner))
+	_hand_fan.card_right_clicked.connect(func(k: int) -> void:
+		if _hand_owner >= 0 and k < players[_hand_owner].spell_hand.size():
+			var icon_path: String = str(SpellData.SPELLS.get(players[_hand_owner].spell_hand[k], {}).get("icon", ""))
+			if icon_path != "":
+				spell_card.show_card(load(icon_path)))
 
 
-# Whether this screen may open `player_index`'s hand viewer.
-func _can_view_hand(player_index: int) -> bool:
-	if _hand_face_up(player_index):
-		return true
-	if not _trading or (player_index != _trader1 and player_index != _trader2):
-		return false
-	for viewer in _local_viewer_ids():
-		if viewer == _trader1 or viewer == _trader2:
-			return true
-	return false
+# The humans whose hands this screen may show, in seat order.
+func _hand_candidates() -> Array:
+	var out: Array = []
+	for pid in _local_viewer_ids():
+		if pid < players.size() and not players[pid].is_bankrupt and _hand_face_up(pid):
+			out.append(pid)
+	return out
+
+
+func _pick_hand_owner() -> void:
+	var options: Array = _hand_candidates()
+	if options.is_empty():
+		_hand_owner = -1
+		return
+	# A new turn for a human here: show theirs.
+	if current_player != _hand_owner_turn:
+		_hand_owner_turn = current_player
+		if options.has(current_player):
+			_hand_owner = current_player
+	if not options.has(_hand_owner):
+		_hand_owner = int(options[0])
+
+
+func _refresh_hand_panel() -> void:
+	if hand_panel == null or players.is_empty():
+		return
+	_pick_hand_owner()
+	var options: Array = _hand_candidates()
+	if _hand_owner < 0:
+		_hand_title.text = "Spells"
+		_hand_fan.show_entries([])
+		_rebuild_hand_tabs([])
+		return
+	var hand: Array = players[_hand_owner].spell_hand
+	_hand_title.text = ("Your spells" if options.size() <= 1 else "%s's spells" % PLAYER_NAMES[_hand_owner]) \
+		+ ("  --  click to offer in the trade" if _trading and (_hand_owner == _trader1 or _hand_owner == _trader2) else "")
+	_hand_title.add_theme_color_override("font_color", PLAYER_COLORS[_hand_owner])
+	var entries: Array = []
+	for k in hand.size():
+		var icon_path: String = str(SpellData.SPELLS.get(hand[k], {}).get("icon", ""))
+		var offered: bool = _trading and _spell_offered_in_trade(_hand_owner, k)
+		var focus: bool = _tutorial_active and _tutorial_focus_spells.has(hand[k])
+		entries.append({"index": k, "icon": load(icon_path) if icon_path != "" else CARDBACK_TEXTURE,
+			"highlight": offered or focus, "tag": "Offered" if offered else ""})
+	_hand_fan.show_entries(entries)
+	_rebuild_hand_tabs(options)
+
+
+# Name tabs to switch hands, when more than one human shares this screen.
+func _rebuild_hand_tabs(options: Array) -> void:
+	var want: Array = options if options.size() > 1 else []
+	var have: Array = []
+	for b in _hand_tabs.get_children():
+		have.append([b.get_meta("pid"), (b as Button).button_pressed])
+	var target: Array = []
+	for pid in want:
+		target.append([pid, pid == _hand_owner])
+	if have == target:
+		return
+	for b in _hand_tabs.get_children():
+		_hand_tabs.remove_child(b)
+		b.queue_free()
+	for pid in want:
+		var b := Button.new()
+		b.text = PLAYER_NAMES[pid]
+		b.toggle_mode = true
+		b.button_pressed = pid == _hand_owner
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 16)
+		b.add_theme_color_override("font_color", PLAYER_COLORS[pid])
+		b.add_theme_color_override("font_pressed_color", PLAYER_COLORS[pid])
+		b.set_meta("pid", pid)
+		b.pressed.connect(func() -> void:
+			_hand_owner = pid
+			_refresh_hand_panel())
+		_hand_tabs.add_child(b)
 
 
 func _build_hand_stack(player_index: int) -> Control:
@@ -6287,6 +6397,7 @@ func _build_hand_stack(player_index: int) -> Control:
 	back.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	back.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	back.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if hand.is_empty():
 		back.modulate = Color(1, 1, 1, 0.3)
 	box.add_child(back)
@@ -6308,79 +6419,8 @@ func _build_hand_stack(player_index: int) -> Control:
 		note.add_theme_font_size_override("font_size", 16)
 		note.add_theme_color_override("font_color", Color(1.0, 0.82, 0.25))
 		box.add_child(note)
-	var focus: bool = false
-	if _tutorial_active:
-		for spell_name in hand:
-			if _tutorial_focus_spells.has(spell_name):
-				focus = true
-	if focus or offered > 0:
 		_add_trade_outline(back)
-	if _can_view_hand(player_index) and not hand.is_empty():
-		back.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		back.tooltip_text = "Show %s's spells" % PLAYER_NAMES[player_index] if not _hand_face_up(player_index) else "Show your spells"
-		back.gui_input.connect(func(event: InputEvent) -> void:
-			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-				_open_hand_viewer(player_index))
 	return box
-
-
-func _open_hand_viewer(player_index: int) -> void:
-	if hand_viewer == null or not _can_view_hand(player_index):
-		return
-	var hand: Array = players[player_index].spell_hand
-	if hand.is_empty():
-		return
-	_hand_viewer_player = player_index
-	_hand_viewer_token += 1
-	var token: int = _hand_viewer_token
-	var shown_hand: Array = hand.duplicate()
-	var entries: Array = []
-	for k in hand.size():
-		var face_up: bool = _spell_face_up(player_index, k)
-		var icon: Texture2D = load(SpellData.SPELLS.get(hand[k], {}).get("icon", "")) if face_up else CARDBACK_TEXTURE
-		var caption: String = ""
-		if _trading:
-			# Every card gets a caption line in a trade (blank if not offered)
-			# so the cards stay in line.
-			caption = "[color=#ffd140]Offered[/color]" if _spell_offered_in_trade(player_index, k) else " "
-		entries.append({"index": k, "icon": icon, "caption": caption})
-	var prompt: String
-	if _trading:
-		prompt = "Click a spell to add it to the offer or take it back out" if player_index == _trade_proposer \
-			else "%s's offered spells -- click one to take it back out" % PLAYER_NAMES[player_index]
-	elif _hand_face_up(player_index):
-		prompt = "%s's spells -- click one to cast or burn it" % PLAYER_NAMES[player_index]
-	else:
-		prompt = "%s's spells" % PLAYER_NAMES[player_index]
-	hand_viewer.open(prompt, entries, false, "", -2, false, true)
-	var picked: int = await hand_viewer.card_chosen
-	# Reopened (or closed) since: a newer call owns the viewer now.
-	if token != _hand_viewer_token:
-		return
-	_hand_viewer_player = -1
-	if picked < 0 or picked >= players[player_index].spell_hand.size():
-		return
-	# The hand changed while the viewer was up (a spell took a card, say):
-	# the index might point at a different spell now.
-	if players[player_index].spell_hand != shown_hand:
-		_toast("Your hand changed -- take another look.")
-		return
-	if not _spell_face_up(player_index, picked):
-		return
-	_on_spell_clicked(picked, player_index)
-	if _trading:
-		# Keep the viewer up while building the offer.
-		await get_tree().process_frame
-		if _trading:
-			_open_hand_viewer(player_index)
-
-
-# Closes the hand viewer (when what it shows stops being current).
-func _close_hand_viewer() -> void:
-	if hand_viewer != null and hand_viewer.visible:
-		_hand_viewer_player = -1
-		_hand_viewer_token += 1
-		hand_viewer.hide()
 
 
 # --- Players panel: property cards ---------------------------------------
@@ -10655,6 +10695,7 @@ func _update_player_panels() -> void:
 
 	_update_spell_stack_display()
 	_refresh_symbol_popup()
+	_refresh_hand_panel()
 
 
 # ============================================================================
