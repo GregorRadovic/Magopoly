@@ -1901,6 +1901,17 @@ func _card_ghost(pid: int, idx: int) -> Dictionary:
 	return {}
 
 
+# Updates the Unowned count once `g`'s card is halfway faded. The timer
+# runs on game time and the fade on the clock, which can drift apart when
+# frames lag -- so if it's not quite halfway yet, it checks again.
+func _unowned_halfway_check(g: Dictionary) -> void:
+	var wait: float = (_fade_left(int(g["start"])) - 0.5) * CARD_FADE_SEC
+	if wait > 0.0:
+		get_tree().create_timer(wait + 0.02).timeout.connect(_unowned_halfway_check.bind(g))
+		return
+	_refresh_unowned_deck()
+
+
 func _start_card_fade_in(pid: int, idx: int) -> void:
 	# Taken back mid-fade-out (Undo-free swaps, say): drop the ghost.
 	_card_ghosts = _card_ghosts.filter(func(g): return not (int(g["pid"]) == pid and int(g["idx"]) == idx))
@@ -1913,7 +1924,7 @@ func _start_card_fade_out(pid: int, idx: int) -> void:
 	var g := {"pid": pid, "idx": idx, "start": Time.get_ticks_msec(), "to_bank": to_bank}
 	_card_ghosts.append(g)
 	if to_bank:
-		get_tree().create_timer(CARD_FADE_SEC * 0.5 + 0.05).timeout.connect(_refresh_unowned_deck)
+		_unowned_halfway_check(g)
 	get_tree().create_timer(CARD_FADE_SEC + 0.05).timeout.connect(func() -> void:
 		_card_ghosts.erase(g)
 		_update_player_panels())

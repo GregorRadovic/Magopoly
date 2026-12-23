@@ -151,8 +151,17 @@ func _t_card_fades() -> void:
 	_m.board.spaces[21].owner_id = -1
 	_m._flush_panel_flashes()
 	check("bank: the Unowned count waits while the card starts fading", _m._unowned_deck_count.text == before)
-	await get_tree().create_timer(_m.CARD_FADE_SEC * 0.5 + 0.2).timeout
-	check("bank: the Unowned count goes up halfway through", _m._unowned_deck_count.text == str(int(before) + 1))
+	# Up by the time the card's halfway faded (allowing for a slow machine),
+	# while the faded card is still there.
+	var up_at: float = -1.0
+	var t0: int = Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < int(_m.CARD_FADE_SEC * 1000.0) - 50:
+		if _m._unowned_deck_count.text == str(int(before) + 1):
+			up_at = (Time.get_ticks_msec() - t0) / 1000.0
+			break
+		await get_tree().process_frame
+	check("bank: the Unowned count goes up halfway through (at %.2fs)" % up_at,
+		up_at >= _m.CARD_FADE_SEC * 0.45 and up_at < _m.CARD_FADE_SEC * 0.75)
 	await get_tree().create_timer(_m.CARD_FADE_SEC * 0.5 + 0.2).timeout
 	check("bank: the ghost is gone once faded", _m._card_ghost(1, 21).is_empty() and _m._card_ghost(2, 21).is_empty())
 	_clear()
