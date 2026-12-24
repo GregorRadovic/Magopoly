@@ -837,6 +837,10 @@ func _ready() -> void:
 	_response_window_paused_by.resize(players.size())
 	_response_window_paused_by.fill(false)
 	current_player = _first_active_player()
+	# Hero Mode: a hero that goes first (Richie Rich) takes the first turn.
+	var hero_first: int = _hero_first_player()
+	if hero_first != -1:
+		current_player = hero_first
 	roll_button.pressed.connect(_on_roll_pressed)
 	admin_button.pressed.connect(_on_admin_pressed)
 	admin_properties_button.pressed.connect(_on_admin_properties_pressed)
@@ -863,6 +867,9 @@ func _ready() -> void:
 	pause_settings_menu.response_time_changed.connect(_on_response_time_changed)
 	_spell_response_time = pause_settings_menu.load_spell_response_time()
 	pause_settings_menu.spell_response_time_changed.connect(_on_spell_response_time_changed)
+	# Rebinding a hot key relabels the buttons that show it.
+	pause_settings_menu.hotkeys_changed.connect(_apply_hotkey_labels)
+	_apply_hotkey_labels()
 	# Online, both response windows are the host's call.
 	pause_settings_menu.set_host_controlled(GameState.online and not GameState.is_authority())
 	if GameState.online and not GameState.is_authority():
@@ -930,32 +937,35 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 
-	# S / B toggle Sell Houses / Buy Houses mode, exactly like clicking those
-	# buttons (which is also where a client forwards the intent to the host).
-	# Gated on the button being live so the key can't do anything the button
-	# couldn't -- and a focused text field eats the key before it reaches here.
-	if event.keycode == KEY_S and not sell_house_mortgage_button.disabled:
+	# The game's hot keys -- rebindable in Settings -> Hot Keys (hotkeys.gd);
+	# defaults in brackets. Each does exactly what clicking its button does
+	# (which is also where a client forwards the intent to the host), and
+	# only while that button is live, so a key can't do anything the button
+	# couldn't. A focused text field eats the key before it reaches here.
+	var k: int = event.keycode
+	# Sell (S) / Buy (B) houses mode, Undo (U).
+	if Hotkeys.matches("sell", k) and not sell_house_mortgage_button.disabled:
 		_on_sell_house_mortgage_pressed()
 		return
-	if event.keycode == KEY_B and not buy_house_unmortgage_button.disabled:
+	if Hotkeys.matches("buy", k) and not buy_house_unmortgage_button.disabled:
 		_on_buy_house_unmortgage_pressed()
 		return
-	if event.keycode == KEY_U and not undo_button.disabled:
+	if Hotkeys.matches("undo", k) and not undo_button.disabled:
 		_on_undo_pressed()
 		return
-
-	# R presses Roll / End Turn and T opens a trade, like clicking them. Y / N
-	# answer the trade being negotiated (Offer / Accept, Decline) -- and a
-	# Yes / No prompt, if one is up without having taken the keyboard itself
-	# (confirm_prompt's own buttons carry Y / N shortcuts too).
-	if event.keycode == KEY_R and not roll_button.disabled:
+	# Roll / End Turn (R, or Enter) and Trade (T). Roll is deliberately not on
+	# a pause key: Space is the response-window pause key by default.
+	if (Hotkeys.matches("roll", k) or Hotkeys.matches("roll_alt", k)) and not roll_button.disabled:
 		_on_roll_pressed()
 		return
-	if event.keycode == KEY_T and not trade_button.disabled and not _trading:
+	if Hotkeys.matches("trade", k) and not trade_button.disabled and not _trading:
 		_on_trade_pressed()
 		return
-	if event.keycode in [KEY_Y, KEY_N]:
-		var yes: bool = event.keycode == KEY_Y
+	# Yes (Y) / No (N): a Yes / No prompt, if one is up without having taken
+	# the keyboard itself (confirm_prompt's own buttons carry these keys too),
+	# or the trade being negotiated (Offer / Accept, Decline).
+	if Hotkeys.matches("yes", k) or Hotkeys.matches("no", k):
+		var yes: bool = Hotkeys.matches("yes", k)
 		if confirm_prompt.visible:
 			if yes:
 				confirm_prompt._on_yes()
@@ -968,19 +978,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				button.pressed.emit()
 			return
 
-	# Enter presses the Roll / End Turn button. Space is deliberately NOT bound
-	# to it (roll_button has focus_mode NONE) -- Space is the response-window
-	# pause key. Gated on the button being live, same as S / B above.
-	if event.keycode in [KEY_ENTER, KEY_KP_ENTER] and not roll_button.disabled:
-		_on_roll_pressed()
-		return
-
 	var pause_slot: int = _pause_key_slot(event.keycode)
 	if pause_slot == -1:
 		return
 
 	if _tutorial_active:
-		if not (event.keycode in [KEY_SPACE, KEY_1] and _tutorial_handle_space()):
+		if not (pause_slot == 0 and _tutorial_handle_space()):
 			_toast("Follow the instructions!")
 		return
 
@@ -1001,14 +1004,24 @@ func _unhandled_input(event: InputEvent) -> void:
 	_toggle_pause_for_player(pause_slot)
 
 
-# Space and "1" both mean player 0; "2".."8" mean players 1..7. -1 for any
-# other key. (KEY_1..KEY_8 are consecutive keycodes.)
+# Which player a pause key is for: Player 1's two keys (Space and 1 by
+# default) mean 0, Player 2's (2) 1, and so on. -1 for any other key.
+# Rebindable in Settings -> Hot Keys.
 func _pause_key_slot(keycode: int) -> int:
-	if keycode == KEY_SPACE:
-		return 0
-	if keycode >= KEY_1 and keycode <= KEY_1 + GameState.MAX_PLAYERS - 1:
-		return keycode - KEY_1
-	return -1
+	return Hotkeys.pause_slot(keycode)
+
+
+# The buttons that show their key, e.g. "Roll (R)" -- relabelled when a key
+# is rebound (Settings -> Hot Keys).
+func _apply_hotkey_labels() -> void:
+	roll_button.text = ("End Turn" if _awaiting_end_turn else "Roll") + Hotkeys.tag("roll")
+	buy_house_unmortgage_button.text = "Buy Houses / Unmortgage" + Hotkeys.tag("buy")
+	sell_house_mortgage_button.text = "Sell Houses / Mortgage" + Hotkeys.tag("sell")
+	undo_button.text = "Undo" + Hotkeys.tag("undo")
+	trade_button.text = "Trade" + Hotkeys.tag("trade")
+	offer_trade_button.text = ("Accept Trade" if _trade_can_accept else "Offer Trade") + Hotkeys.tag("yes")
+	decline_trade_button.text = "Decline" + Hotkeys.tag("no")
+	confirm_prompt.apply_hotkeys()
 
 
 func _try_local_pause(slot: int) -> void:
@@ -1224,7 +1237,8 @@ func _tutorial_apply_current_step() -> void:
 	var step: Dictionary = _tutorial_steps()[_tutorial_step]
 	_tutorial_expected_action = step.get("action", "")
 	_tutorial_forced_roll = step.get("forced_roll", Vector2i.ZERO)
-	tutorial_bubble_label.text = step.get("text", "")
+	# "Space Bar" follows Player 1's pause key, if it's been rebound.
+	tutorial_bubble_label.text = _tutorial_key_text(str(step.get("text", "")))
 	tutorial_bubble.visible = true
 	tutorial_bubble_hint.visible = _tutorial_expected_action == ""
 	_tutorial_refresh_focus(step.get("text", ""))
@@ -1528,6 +1542,11 @@ func _tutorial_on_spell_resolved(spell_name: String) -> void:
 
 # Space during the tutorial: pause a reaction window. Returns true if it
 # handled the press (else the caller toasts "Follow the instructions!").
+func _tutorial_key_text(text: String) -> String:
+	var key_name: String = Hotkeys.key_name("pause_1")
+	return text if key_name == "Space" else text.replace("Space Bar", key_name)
+
+
 func _tutorial_handle_space() -> bool:
 	if not _response_window_open:
 		return false
@@ -1631,6 +1650,7 @@ func _build_player_rows() -> void:
 		frame.add_child(outer)
 		var sep: HSeparator = row.get_node("TopSeparator")
 		row.remove_child(sep)
+		sep.owner = null
 		outer.add_child(sep)
 		var sections := HBoxContainer.new()
 		sections.name = "Sections"
@@ -1642,6 +1662,7 @@ func _build_player_rows() -> void:
 		sections.add_child(portrait)
 		player_portraits.append(portrait)
 		portrait.symbol_hovered.connect(_on_portrait_symbol_hovered.bind(i))
+		portrait.picture_clicked.connect(_on_portrait_clicked.bind(i))
 		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sections.add_child(row)
 		player_row_frames.append(frame)
@@ -2009,6 +2030,8 @@ func _spawn_players() -> void:
 		players.append(player)
 		player_header_labels[i].add_theme_color_override("font_color", PLAYER_COLORS[i])
 		player_portraits[i].set_player_color(PLAYER_COLORS[i])
+		if GameState.hero_mode and i < GameState.player_heroes.size():
+			player_portraits[i].set_picture(Heroes.picture(GameState.player_heroes[i]))
 		player_marker_icons[i].texture = PlayerMarkers.icon(player.marker)
 		player_marker_icons[i].modulate = Color.WHITE.lerp(PLAYER_COLORS[i], player.MARKER_TINT)
 
@@ -2027,15 +2050,916 @@ func _spawn_players() -> void:
 				player.is_ai = true
 			if GameState.tutorial_mode:
 				_grant_tutorial_start(player)
-			elif GameState.blitzstart_mode:
-				_grant_starting_hand(player, 6, 4)
-			elif GameState.quickstart_mode:
-				_grant_starting_hand(player, 3, 2)
-			# Hero Mode: the seat's hero's start-of-game effects (on top of
-			# any starting hand). A resumed game overwrites all of this with
-			# the save, which already includes them.
-			if GameState.hero_mode and GameState.player_heroes[i] != "":
-				Heroes.apply_start_effects(player, GameState.player_heroes[i])
+	_grant_start_bonuses()
+
+
+# Start-of-game extras, once every seat exists: first each hero's effects
+# (Hero Mode), for every player, then Quickstart / BlitzStart's free random
+# properties and spells -- so the random ones never take a property a hero
+# starts with. A resumed game overwrites all of this with the save, which
+# already includes it.
+func _grant_start_bonuses() -> void:
+	if GameState.tutorial_mode:
+		return
+	if GameState.hero_mode:
+		for i in players.size():
+			if not players[i].is_bankrupt and i < GameState.player_heroes.size() and GameState.player_heroes[i] != "":
+				_apply_hero_start(players[i], GameState.player_heroes[i])
+	for p in players:
+		if p.is_bankrupt:
+			continue
+		if GameState.blitzstart_mode:
+			_grant_starting_hand(p, 6, 4)
+		elif GameState.quickstart_mode:
+			_grant_starting_hand(p, 3, 2)
+
+
+# A hero's start-of-game effects (see heroes.gd for the list).
+func _apply_hero_start(player: Node2D, hero_id: String) -> void:
+	var effects: Dictionary = Heroes.get_hero(hero_id).get("effects", {})
+	Heroes.apply_start_effects(player, hero_id)   # money
+	player.ability_charges = Heroes.charges(hero_id)
+	var mortgaged: bool = bool(effects.get("mortgaged", false))
+	var houses: Dictionary = effects.get("houses", {})
+	for idx in effects.get("properties", []):
+		var space_index: int = int(idx)
+		if board.spaces[space_index].owner_id != -1:
+			continue   # another player's hero has it already
+		_give_start_property(player, space_index)
+		board.spaces[space_index].is_mortgaged = mortgaged
+		if houses.has(space_index):
+			board.spaces[space_index].house_count = int(houses[space_index])
+	for color_name in effects.get("random_from_colors", []):
+		var options: Array[int] = []
+		for space_index in _unowned_property_indices():
+			if str(board.get_space_info(space_index).get("color", "")) == str(color_name):
+				options.append(space_index)
+		if not options.is_empty():
+			_give_start_property(player, options.pick_random())
+	for i in int(effects.get("random_spells", 0)):
+		_draw_spell(player)
+	var named: Dictionary = effects.get("spells", {})
+	for spell_name in named:
+		for i in int(named[spell_name]):
+			_give_start_spell(player, str(spell_name))
+	if effects.has("start_space"):
+		player.current_space = int(effects["start_space"])
+		player.position = board.get_space_center(player.current_space) + MARKER_OFFSETS[player.player_id]
+	_sort_owned_properties(player)
+
+
+# A named spell for a hero: a copy out of the deck if it has one (keeping
+# the deck's counts right), otherwise a fresh copy.
+func _give_start_spell(player: Node2D, spell_name: String) -> void:
+	var k: int = _spell_deck.find(spell_name)
+	if k != -1:
+		_spell_deck.remove_at(k)
+	_spell_add(player, spell_name)
+
+
+# The first seat (in seat order) whose hero goes first, or -1.
+func _hero_first_player() -> int:
+	if not GameState.hero_mode or GameState.tutorial_mode:
+		return -1
+	for i in players.size():
+		if players[i].is_bankrupt or i >= GameState.player_heroes.size():
+			continue
+		if bool(Heroes.get_hero(GameState.player_heroes[i]).get("effects", {}).get("goes_first", false)):
+			return i
+	return -1
+
+
+# --- Hero Mode: abilities during the game ------------------------------------
+# Ultimates (Batch 3) are used once per game by clicking the hero's portrait.
+# They're not spells: nothing goes on the stack, so nothing can respond to
+# them or counter them. While one plays out, _ultimate_busy holds everything
+# else still -- the response window, the roll walk, spell casting, the Roll
+# button -- except a debt screen it opens (Oppenheimer), where the debtor may
+# still cast to raise money. Triggered abilities (Batch 4) are the _shaggy_,
+# _bob_, _norton_ and _chirrut_ hooks.
+
+var _ultimate_busy: bool = false
+# Chirrut Imwe: true while the current player moves on a roll of doubles.
+var _doubles_move: bool = false
+# Samuel Norton: seats sent to Jail whose $100 hasn't been collected yet.
+var _norton_pending: Array[int] = []
+# Tigger: the roll under way is his first this turn (counts as doubles).
+var _tigger_roll: bool = false
+var _rolls_this_turn: int = 0
+
+
+# This seat's hero id, or "" (no Hero Mode, the tutorial, no such seat).
+func _hero_of(pid: int) -> String:
+	if not GameState.hero_mode or GameState.tutorial_mode or pid < 0 or pid >= players.size() \
+			or pid >= GameState.player_heroes.size():
+		return ""
+	return GameState.player_heroes[pid]
+
+
+func _hero_has(pid: int, hero_id: String) -> bool:
+	return _hero_of(pid) == hero_id and not players[pid].is_bankrupt
+
+
+func _ultimate_freezes() -> bool:
+	return _ultimate_busy and not _in_debt
+
+
+# For the portrait's gold border: "" (no ultimate), "ready" or "used".
+func _ultimate_state(pid: int) -> String:
+	var hero: String = _hero_of(pid)
+	if not Heroes.has_ultimate(hero):
+		return ""
+	if players[pid].is_bankrupt:
+		return "used"
+	if hero == "wimpy":
+		return "used" if not players[pid].iou.is_empty() else "ready"
+	if Heroes.is_repeatable(hero):
+		return "ready"
+	return "used" if _charges_left(pid) <= 0 else "ready"
+
+
+func _charges_left(pid: int, kind: String = "") -> int:
+	var c: Dictionary = players[pid].ability_charges
+	if kind != "":
+		return int(c.get(kind, 0))
+	var n: int = 0
+	for k in c:
+		n += int(c[k])
+	return n
+
+
+func _spend_charge(p: Node2D, kind: String) -> void:
+	p.ability_charges[kind] = maxi(0, int(p.ability_charges.get(kind, 0)) - 1)
+
+
+func _on_portrait_clicked(pid: int) -> void:
+	if _ultimate_state(pid) != "ready" and not (_hero_of(pid) == "wimpy" and not players[pid].iou.is_empty()):
+		return
+	if GameState.online:
+		if not GameState.is_slot_local(pid):
+			return
+		if not GameState.is_authority():
+			_net_ultimate_intent.rpc_id(1, pid)
+			return
+	if players[pid].is_ai:
+		return
+	_try_ultimate(pid)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_ultimate_intent(pid: int) -> void:
+	if not GameState.is_authority():
+		return
+	if _peer_for_slot(pid) != multiplayer.get_remote_sender_id():
+		return
+	_try_ultimate(pid)
+
+
+# Why `pid` can't use their ultimate right now ("" if they can; "-" if they
+# have none left, which needs no message).
+func _ultimate_block_reason(pid: int) -> String:
+	var hero: String = _hero_of(pid)
+	var p: Node2D = players[pid]
+	if not Heroes.has_ultimate(hero) or p.is_bankrupt or (_charges_left(pid) <= 0 and not Heroes.is_repeatable(hero)):
+		return "-"
+	if hero == "wimpy" and p.iou.is_empty():
+		return "Paying You Back is offered when you would pay an opponent."
+	if hero == "columbus" and current_player != pid and _response_window_open and _columbus_claim.is_empty() \
+			and _columbus_target() != -1 and not _casting_spell and not _ultimate_busy and not _resolving_stack:
+		return ""
+	if hero == "phantom" and _in_debt and _debt_player_id == pid and not _casting_spell and not _ultimate_busy and not _resolving_stack:
+		return ""   # Intangible may cut the debt being raised right now
+	if hero == "milo" and _response_window_open and not p.spell_hand.is_empty() \
+			and not _casting_spell and not _ultimate_busy and not _resolving_stack and not _trading:
+		return ""
+	if hero == "strange" and _response_window_open and not _spell_stack.is_empty() \
+			and not _casting_spell and not _ultimate_busy and not _resolving_stack and not _trading:
+		return ""
+	if hero == "felicie" and pid == current_player and _roll_in_flight and _response_window_open \
+			and _spell_stack.is_empty() and not _casting_spell and not _ultimate_busy and not _resolving_stack:
+		return ""
+	if _casting_spell or _ultimate_busy or _resolving_stack or _trading or _in_debt \
+			or _awaiting_buy_decision or _returning_to_menu:
+		return "Wait until the current action is finished."
+	var own_turn: bool = pid == current_player and not _response_window_open
+	var title: String = "%s (%s)" % [Heroes.subtitle(hero), Heroes.hero_name(hero)]
+	match hero:
+		"watcher":
+			if not own_turn:
+				return "%s can only be used on your own turn." % title
+		"ivy":
+			if not own_turn:
+				return "%s can only be used on your own turn." % title
+			if _ivy_targets(pid).is_empty():
+				return "No opponent has any spells in hand."
+		"oppenheimer":
+			if _oppenheimer_targets(pid).is_empty():
+				return "%s: no opponent is targeting you or one of your properties with a spell right now." % title
+		"wimpy":
+			if p.money < int(p.iou.get("amount", 0)):
+				return "You need $%d to pay back your IOU." % int(p.iou.get("amount", 0))
+		"yusei":
+			if not own_turn:
+				return "%s can only be used on your own turn." % title
+			if _yusei_returnable(pid).size() < 2:
+				return "%s needs 2 unmortgaged properties with no houses." % title
+		"legoshi":
+			if not own_turn:
+				return "%s can only be used on your own turn." % title
+			if p.money < 150:
+				return "%s needs at least $150 ($100 + $50 for one spell)." % title
+		"milo":
+			if not own_turn and not _response_window_open:
+				return "%s can be used on your turn or in a response window." % title
+			if p.spell_hand.is_empty():
+				return "%s needs a spell in hand to discard." % title
+		"columbus":
+			return "Claiming Lands is used while an opponent's roll is heading for an unowned property."
+		"felicie":
+			return "Dancer can only be used while your own roll is moving."
+		"strange":
+			return "Rewinding Fate: there's no spell on the stack to counter."
+		"phantom":
+			if p.intangible_active:
+				return "Intangible is already waiting for your next payment."
+		"navigator":
+			if not own_turn or _awaiting_end_turn or _roll_in_flight:
+				return "%s can only be used on your turn, before you roll." % title
+			if p.in_jail:
+				return "%s can't be used from Jail." % title
+	return ""
+
+
+func _ivy_targets(pid: int) -> Array[int]:
+	var out: Array[int] = []
+	for i in players.size():
+		if i != pid and not players[i].is_bankrupt and not players[i].spell_hand.is_empty():
+			out.append(i)
+	return out
+
+
+# Opponents with a spell on the stack targeting `pid` or one of their
+# properties, or an ongoing spell of theirs on `pid`.
+func _oppenheimer_targets(pid: int) -> Array[int]:
+	var out: Array[int] = []
+	for e in _spell_stack:
+		var c: int = int(e.get("caster_id", -1))
+		if c == pid or c < 0 or c >= players.size() or players[c].is_bankrupt or c in out:
+			continue
+		for m in e.get("target_marks", []):
+			var kind: String = str(m.get("kind", ""))
+			var id: int = int(m.get("id", -1))
+			if (kind == "player" and id == pid) or (kind == "property" and id >= 0 \
+					and id < board.spaces.size() and board.spaces[id].owner_id == pid):
+				out.append(c)
+				break
+	for e in _ongoing:
+		var c: int = int(e.get("caster", -1))
+		if c != pid and c >= 0 and c < players.size() and not players[c].is_bankrupt \
+				and int(e.get("target", -1)) == pid and not c in out:
+			out.append(c)
+	return out
+
+
+# A human's click on their portrait: the choice (or a yes/no for Watcher,
+# so a stray click doesn't spend it), then the ability.
+func _try_ultimate(pid: int) -> void:
+	var saved_slot: int = _prompt_slot
+	_prompt_slot = pid
+	var reason: String = _ultimate_block_reason(pid)
+	if reason != "":
+		if reason != "-":
+			_toast(reason)
+		_prompt_slot = saved_slot
+		return
+	var hero: String = _hero_of(pid)
+	_ultimate_busy = true
+	_casting_spell = true
+	_refresh_action_buttons()
+	if Heroes.is_repeatable(hero):
+		await _run_repeatable(players[pid], hero)
+		_casting_spell = false
+		_prompt_slot = saved_slot
+		_ultimate_busy = false
+		_update_player_panels()
+		_refresh_action_buttons()
+		return
+	var choice: int = -1
+	match hero:
+		"watcher":
+			_cf_open("Use your ultimate, Entering Divinity? Draw 3 spells and gain 3 Temporary Attunement to each color. (Once per game.)")
+			choice = 0 if await _cf_result() else -1
+		"ivy":
+			var entries: Array = []
+			for i in _ivy_targets(pid):
+				entries.append({"index": i, "name": "%s (%d spells)" % [PLAYER_NAMES[i], players[i].spell_hand.size()], "color": PLAYER_COLORS[i]})
+			_pp_open("Deadly Seductress: choose an opponent. They give you all the spells in their hand.", entries)
+			choice = await _pp_result()
+		"oppenheimer":
+			var entries: Array = []
+			for i in _oppenheimer_targets(pid):
+				entries.append({"index": i, "name": PLAYER_NAMES[i], "color": PLAYER_COLORS[i]})
+			_pp_open("Nuclear Deterrent: choose an opponent targeting you. They pay you $400.", entries)
+			choice = await _pp_result()
+		"felicie":
+			var entries: Array = []
+			if _charges_left(pid, "plus") > 0:
+				entries.append({"index": 1, "name": "+1 to your roll (now %d)" % _current_roll})
+			if _charges_left(pid, "minus") > 0:
+				entries.append({"index": 2, "name": "-1 to your roll (now %d)" % _current_roll})
+			_pp_open("Dancer: change your roll by 1 (each once per game).", entries)
+			choice = await _pp_result()
+		"columbus":
+			var target: int = _columbus_target()
+			_cf_open("Claiming Lands (%d left): claim %s? %s can't buy it and pays you its base rent instead." % [_charges_left(pid), _property_name(target), PLAYER_NAMES[current_player]], target)
+			choice = target if await _cf_result() else -1
+		"strange":
+			_pp_open("Rewinding Fate: choose a spell to counter. Its owner draws a spell.", _counter_target_entries(func(_e): return true))
+			choice = await _pp_result()
+		"phantom":
+			if _in_debt and _debt_player_id == pid:
+				_cf_open("Use Intangible? The $%d you owe becomes $1. (%d left)" % [_debt_amount, _charges_left(pid)])
+			else:
+				_cf_open("Use Intangible? The next time you pay money this turn, you pay only $1. (%d left)" % _charges_left(pid))
+			choice = 0 if await _cf_result() else -1
+		"navigator":
+			var spaces: Array[int] = []
+			for i in board.TOTAL_SPACES:
+				spaces.append(i)
+			choice = await _pick_board_space("Guild Navigator: click the space to move to, 1 to 40 spaces ahead (your own space = 40).", spaces, true)
+	_casting_spell = false
+	_prompt_slot = saved_slot
+	if choice == -1 or _returning_to_menu or not is_inside_tree():
+		_ultimate_busy = false
+		_refresh_action_buttons()
+		return
+	await _execute_ultimate(players[pid], hero, choice)
+
+
+# The ability itself (humans and Computer players alike). `choice`: the
+# opponent (Ivy, Oppenheimer) or destination space (Navigator).
+func _execute_ultimate(p: Node2D, hero: String, choice: int) -> void:
+	_ultimate_busy = true
+	if hero == "felicie":
+		_spend_charge(p, "plus" if choice == 1 else "minus")
+	else:
+		_spend_charge(p, "ult")
+	_undo_clear()
+	var pid: int = p.player_id
+	var who: String = _player_display_name(pid)
+	_log("%s used their ultimate, %s (%s)." % [PLAYER_NAMES[pid], Heroes.subtitle(hero), Heroes.hero_name(hero)])
+	_update_player_panels()
+	match hero:
+		"columbus":
+			_columbus_claim = {"by": pid, "space": choice}
+			dice_label.text = "%s -- Claiming Lands! %s is claimed: %s can't buy it." % [who, _property_name(choice), PLAYER_NAMES[current_player]]
+		"felicie":
+			var delta: int = 1 if choice == 1 else -1
+			_current_roll = maxi(0, _current_roll + delta)
+			dice_label.text = "%s -- Dancer! Roll %s1 (now %d)." % [who, "+" if delta > 0 else "-", _current_roll]
+			_log("%s's Dancer changed the roll by %+d (now %d)." % [PLAYER_NAMES[pid], delta, _current_roll])
+		"strange":
+			var owner_id: int = -1
+			for e in _spell_stack:
+				if int(e["id"]) == choice:
+					owner_id = int(e["caster_id"])
+			_resolve_counter_spell(p, "Rewinding Fate", choice)
+			if owner_id >= 0 and not players[owner_id].is_bankrupt and _draw_spell(players[owner_id]) != "":
+				dice_label.text += " %s draws a spell." % PLAYER_NAMES[owner_id]
+			_log("%s countered a spell (Rewinding Fate)." % PLAYER_NAMES[pid])
+		"phantom":
+			if _in_debt and _debt_player_id == pid and not _debt_stack.is_empty():
+				var owed: int = int(_debt_stack.back()["amount"])
+				_debt_stack.back()["amount"] = mini(owed, 1)
+				_sync_current_debt()
+				dice_label.text = "%s -- Intangible! The $%d they owe is now $%d." % [who, owed, _debt_amount]
+			else:
+				p.intangible_active = true
+				dice_label.text = "%s -- Intangible! Their next payment this turn is only $1." % who
+		"watcher":
+			var drawn: int = 0
+			for _i in 3:
+				if _draw_spell(p) != "":
+					drawn += 1
+			for c in ATTUNABLE_COLORS:
+				p.temp_attunement[c] = int(p.temp_attunement.get(c, 0)) + 3
+			dice_label.text = "%s -- Entering Divinity! Drew %d %s and gained 3 Temporary Attunement to each color." % [who, drawn, "spell" if drawn == 1 else "spells"]
+		"ivy":
+			var opp: Node2D = players[choice]
+			var count: int = opp.spell_hand.size()
+			while not opp.spell_hand.is_empty():
+				var spell_name: String = opp.spell_hand[0]
+				_spell_remove_at(opp, 0)
+				_spell_add(p, spell_name)
+			dice_label.text = "%s -- Deadly Seductress! %s gives them all %d %s in their hand." % [who, PLAYER_NAMES[choice], count, "spell" if count == 1 else "spells"]
+			_log("%s gave %s all %d spells in their hand (Deadly Seductress)." % [PLAYER_NAMES[choice], PLAYER_NAMES[pid], count])
+		"oppenheimer":
+			dice_label.text = "%s -- Nuclear Deterrent!" % who
+			await _charge_spell_payment(players[choice], 400, p,
+				"%s pays %s $400 (Nuclear Deterrent)." % [PLAYER_NAMES[choice], PLAYER_NAMES[pid]],
+				"%s owes %s $400 (Nuclear Deterrent)!" % [PLAYER_NAMES[choice], PLAYER_NAMES[pid]], true)
+		"navigator":
+			var dist: int = posmod(choice - p.current_space, board.TOTAL_SPACES)
+			if dist == 0:
+				dist = board.TOTAL_SPACES
+			dice_label.text = "%s -- Guild Navigator! Moves %d spaces instead of rolling." % [who, dist]
+			_log("%s moves %d spaces instead of rolling (Guild Navigator)." % [PLAYER_NAMES[pid], dist])
+			_pending_pass_targets = _pass_targets_for(p, dist)
+			var ended: bool = await _move_and_land(p, dist)
+			if not ended and not p.is_bankrupt and not _returning_to_menu:
+				await _process_landing_landmarks(p)
+	_ultimate_busy = false
+	if hero == "navigator" and pid == current_player and not _returning_to_menu:
+		# That was this turn's move: on to End Turn, as after a roll.
+		if p.is_bankrupt:
+			_advance_turn()
+		else:
+			_awaiting_end_turn = true
+		_update_turn_label()
+	_update_player_panels()
+	_refresh_action_buttons()
+
+
+# A Computer player's ultimate, if now's a good time ("pre_roll": its turn,
+# before the dice). Oppenheimer's is also looked at in every response window
+# (_ai_consider_oppenheimer).
+func _ai_use_ultimate(p: Node2D, phase: String) -> void:
+	var pid: int = p.player_id
+	if not p.is_ai or p.is_placeholder_ai or _ultimate_block_reason(pid) != "":
+		return
+	var hero: String = _hero_of(pid)
+	var choice: int = -1
+	match hero:
+		"watcher":
+			if phase == "pre_roll" and p.spell_hand.size() <= 2:
+				choice = 0
+		"ivy":
+			var best: int = -1
+			for i in _ivy_targets(pid):
+				if best == -1 or players[i].spell_hand.size() > players[best].spell_hand.size():
+					best = i
+			if best != -1 and players[best].spell_hand.size() >= 3:
+				choice = best
+		"oppenheimer":
+			choice = _ai_oppenheimer_pick(pid)
+		"navigator":
+			if phase == "pre_roll":
+				choice = _ai_navigator_pick(p)
+		"strange":
+			choice = _ai_strange_pick(pid)
+		"columbus":
+			choice = _ai_columbus_pick(pid)
+		"felicie":
+			choice = _ai_felicie_pick(p)
+		"legoshi":
+			if phase == "pre_roll" and p.money >= 900 and p.spell_hand.size() <= 2:
+				await _legoshi_buy(p, 2)
+			return
+		"wimpy":
+			if phase == "pre_roll" and not p.iou.is_empty() and p.money >= int(p.iou["amount"]) + 500:
+				_wimpy_repay(p)
+			return
+		"phantom":
+			if phase == "debt" and _in_debt and _debt_player_id == pid and _debt_amount >= 150:
+				choice = 0
+	if choice == -1:
+		return
+	await _execute_ultimate(p, hero, choice)
+
+
+func _ai_consider_oppenheimer() -> void:
+	for pid in players.size():
+		if players[pid].is_ai and _hero_of(pid) in ["oppenheimer", "strange", "felicie", "columbus"] \
+				and _ultimate_block_reason(pid) == "":
+			await _ai_use_ultimate(players[pid], "react")
+			return
+
+
+# Doctor Strange (Computer): counters the top spell if an opponent cast it at
+# him or his properties.
+func _ai_strange_pick(pid: int) -> int:
+	if _spell_stack.is_empty():
+		return -1
+	var top: Dictionary = _spell_stack.back()
+	var c: int = int(top.get("caster_id", -1))
+	if c == pid:
+		return -1
+	for m in top.get("target_marks", []):
+		var id: int = int(m.get("id", -1))
+		if (str(m.get("kind", "")) == "player" and id == pid) or (str(m.get("kind", "")) == "property" \
+				and id >= 0 and id < board.spaces.size() and board.spaces[id].owner_id == pid):
+			return int(top["id"])
+	return -1
+
+
+# Colombus (Computer): claims a pricey property, or one that would finish
+# the roller's color set.
+func _ai_columbus_pick(pid: int) -> int:
+	var idx: int = _columbus_target()
+	if idx == -1:
+		return -1
+	var info: Dictionary = board.get_space_info(idx)
+	var group: Array = board.get_color_group(str(info.get("color", "")))
+	var theirs: int = 0
+	for g in group:
+		if board.spaces[g].owner_id == current_player:
+			theirs += 1
+	if int(info.get("price", 0)) >= 200 or (group.size() > 1 and theirs == group.size() - 1):
+		return idx
+	return -1
+
+
+# Felicie (Computer): +1 or -1 if that lands somewhere much better.
+func _ai_felicie_pick(p: Node2D) -> int:
+	if p.player_id != current_player or not _roll_in_flight:
+		return -1
+	var here: float = _ai_landing_score(p, _current_roll)
+	var best: int = -1
+	var best_score: float = here + 100.0
+	if _charges_left(p.player_id, "plus") > 0 and _ai_landing_score(p, _current_roll + 1) > best_score:
+		best = 1
+		best_score = _ai_landing_score(p, _current_roll + 1)
+	if _charges_left(p.player_id, "minus") > 0 and _current_roll > 1 and _ai_landing_score(p, _current_roll - 1) > best_score:
+		best = 2
+	return best
+
+
+func _ai_landing_score(p: Node2D, roll: int) -> float:
+	var idx: int = (p.current_space + roll) % board.TOTAL_SPACES
+	var info: Dictionary = board.get_space_info(idx)
+	match str(info.get("type", "")):
+		"go_to_jail":
+			return -300.0
+		"tax":
+			return -float(info.get("value", 0))
+		"property":
+			var sp: Node2D = board.spaces[idx]
+			if sp.owner_id == -1:
+				return 60.0 if int(info.get("price", 0)) <= p.money - 100 else 0.0
+			if sp.owner_id != p.player_id and not sp.is_mortgaged:
+				return -float(_hypothetical_rent(idx))
+	return 0.0
+
+
+# The richest opponent targeting it, or -1.
+func _ai_oppenheimer_pick(pid: int) -> int:
+	var best: int = -1
+	for i in _oppenheimer_targets(pid):
+		if best == -1 or players[i].money > players[best].money:
+			best = i
+	return best
+
+
+# A space 1-40 ahead with an unowned property it can afford that finishes a
+# color set for it (the priciest such), or -1.
+func _ai_navigator_pick(p: Node2D) -> int:
+	var best: int = -1
+	var best_price: int = 0
+	for d in range(1, board.TOTAL_SPACES + 1):
+		var idx: int = (p.current_space + d) % board.TOTAL_SPACES
+		var info: Dictionary = board.get_space_info(idx)
+		if info.get("type", "") != "property" or board.spaces[idx].owner_id != -1:
+			continue
+		var price: int = int(info.get("price", 0))
+		if price > p.money - 100:
+			continue
+		var group: Array = board.get_color_group(str(info.get("color", "")))
+		var mine: int = 0
+		for g in group:
+			if board.spaces[g].owner_id == p.player_id:
+				mine += 1
+		if group.size() > 1 and mine == group.size() - 1 and price > best_price:
+			best = idx
+			best_price = price
+	return best
+
+
+# Shaggy: once per turn, casting a spell on his own turn before rolling draws
+# a spell. (A cast, not a burn -- counted when it's cast, countered or not.)
+func _shaggy_check(caster: Node2D) -> void:
+	if not _hero_has(caster.player_id, "shaggy") or caster.shaggy_drew_this_turn:
+		return
+	if caster.player_id != current_player or _response_window_open or _awaiting_end_turn \
+			or _roll_in_flight or _resolving_stack:
+		return
+	caster.shaggy_drew_this_turn = true
+	var drawn: String = _draw_spell(caster)
+	if drawn != "":
+		dice_label.text += "\n%s's Preroll Connoisseur: drew a spell." % _player_display_name(caster.player_id)
+		_log("%s drew a spell (Preroll Connoisseur)." % PLAYER_NAMES[caster.player_id])
+
+
+# Bob the Builder: right after buying `space_index`, he may put a house on it
+# for half the usual price (no color set needed).
+func _bob_offer_house(player: Node2D, space_index: int) -> void:
+	if not _hero_has(player.player_id, "bob"):
+		return
+	var info: Dictionary = board.get_space_info(space_index)
+	var color_name: String = str(info.get("color", ""))
+	if info.get("type", "") != "property" or not board.HOUSE_COSTS_BY_COLOR.has(color_name):
+		return
+	var space: Node2D = board.spaces[space_index]
+	if space.owner_id != player.player_id or space.is_mortgaged or space.house_count >= 5:
+		return
+	var cost: int = int(board.HOUSE_COSTS_BY_COLOR[color_name]) / 2
+	if player.money < cost:
+		return
+	var property_name: String = str(info.get("name", ""))
+	var yes: bool = false
+	if player.is_ai:
+		yes = ai_spells._can_spend(player, cost)
+	else:
+		var saved_slot: int = _prompt_slot
+		_prompt_slot = player.player_id
+		_cf_open("Bob the Builder: build a house on %s for $%d (half price)?" % [property_name, cost], space_index)
+		yes = await _cf_result()
+		_prompt_slot = saved_slot
+	if not yes or player.money < cost or space.owner_id != player.player_id or space.house_count >= 5:
+		return
+	player.money -= cost
+	space.house_count += 1
+	dice_label.text += "\n%s built a house on %s for $%d (Bob the Builder)." % [_player_display_name(player.player_id), property_name, cost]
+	_log("%s built a house on %s for $%d (Bob the Builder)." % [PLAYER_NAMES[player.player_id], property_name, cost])
+	_update_player_panels()
+
+
+# Samuel Norton: each opponent sent to Jail (a fresh stint) pays him $100.
+func _process_norton_fees() -> void:
+	while not _norton_pending.is_empty():
+		var jailed: Node2D = players[_norton_pending.pop_front()]
+		for w in players.size():
+			if jailed.is_bankrupt or _returning_to_menu:
+				break
+			if w != jailed.player_id and _hero_has(w, "norton"):
+				await _charge_spell_payment(jailed, 100, players[w],
+					"%s pays %s $100 (Prison Warden)." % [PLAYER_NAMES[jailed.player_id], PLAYER_NAMES[w]],
+					"%s owes %s $100 (Prison Warden)!" % [PLAYER_NAMES[jailed.player_id], PLAYER_NAMES[w]], true)
+		_update_player_panels()
+
+
+# --- Batch 7: repeatable abilities ---
+
+# A human's use of Yusei / Legoshi / Milo (choices, then the effect), or
+# Wimpy paying back his IOU.
+func _run_repeatable(p: Node2D, hero: String) -> void:
+	var pid: int = p.player_id
+	match hero:
+		"wimpy":
+			var to: int = int(p.iou["to"])
+			_cf_open("Pay back your IOU: $%d to %s?" % [int(p.iou["amount"]), PLAYER_NAMES[to]])
+			if await _cf_result():
+				_wimpy_repay(p)
+		"yusei":
+			var first: int = await _pick_board_space("Synchro Summoner: click the first property to return to the bank.", _yusei_returnable(pid), true)
+			if first == -1:
+				return
+			var rest: Array[int] = _yusei_returnable(pid)
+			rest.erase(first)
+			var second: int = await _pick_board_space("Synchro Summoner: click the second property to return to the bank.", rest, true)
+			if second == -1:
+				return
+			var budget: int = _price_of(first) + _price_of(second)
+			var options: Array[int] = []
+			for idx in _unowned_property_indices():
+				if _price_of(idx) <= budget:
+					options.append(idx)
+			options.append(first)
+			options.append(second)
+			var take: int = await _pick_board_space("Synchro Summoner: click a property from the bank worth up to $%d." % budget, options, true)
+			if take == -1:
+				return
+			_yusei_summon(p, first, second, take)
+		"legoshi":
+			var entries: Array = []
+			var most: int = mini(10, (p.money - 100) / 50)
+			for n in range(1, most + 1):
+				entries.append({"index": n, "name": "Draw %d -- pay $%d" % [n, 100 + 50 * n]})
+			_pp_open("Black Market: pay $100, then $50 for each spell you draw.", entries)
+			var n: int = await _pp_result()
+			if n > 0:
+				await _legoshi_buy(p, n)
+		"milo":
+			var entries: Array = []
+			for i in p.spell_hand.size():
+				entries.append({"index": i, "name": p.spell_hand[i], "icon": load(str(SpellData.SPELLS.get(p.spell_hand[i], {}).get("icon", "")))})
+			_cp_open("Linguist: choose a spell to discard.", entries)
+			var k: int = await _cp_result()
+			if k < 0 or k >= p.spell_hand.size():
+				return
+			var colors: Array = []
+			for i in ATTUNABLE_COLORS.size():
+				colors.append({"index": i, "name": ATTUNABLE_COLORS[i].capitalize().replace("_", " ")})
+			_pp_open("Linguist: gain 1 Temporary Attunement of which color?", colors)
+			var c: int = await _pp_result()
+			if c < 0:
+				return
+			_milo_translate(p, k, ATTUNABLE_COLORS[c])
+
+
+func _price_of(idx: int) -> int:
+	return int(board.get_space_info(idx).get("price", 0))
+
+
+func _yusei_returnable(pid: int) -> Array[int]:
+	var out: Array[int] = []
+	for idx in players[pid].owned_property_indices:
+		var sp: Node2D = board.spaces[idx]
+		if idx != 0 and not sp.is_mortgaged and sp.house_count == 0:
+			out.append(idx)
+	return out
+
+
+func _yusei_summon(p: Node2D, first: int, second: int, take: int) -> void:
+	_undo_clear()
+	for idx in [first, second]:
+		board.spaces[idx].owner_id = -1
+		p.owned_property_indices.erase(idx)
+		_note_ownership(idx)
+	board.spaces[take].owner_id = p.player_id
+	p.owned_property_indices.append(take)
+	_sort_owned_properties(p)
+	_note_ownership(take)
+	dice_label.text = "%s -- Synchro Summoner! Returned %s and %s to the bank and took %s." % [_player_display_name(p.player_id), _property_name(first), _property_name(second), _property_name(take)]
+	_log("%s returned %s and %s to the bank and took %s (Synchro Summoner)." % [PLAYER_NAMES[p.player_id], _property_name(first), _property_name(second), _property_name(take)])
+	_update_player_panels()
+
+
+func _legoshi_buy(p: Node2D, n: int) -> void:
+	var cost: int = 100 + 50 * n
+	if p.money < cost:
+		return
+	_undo_clear()
+	p.money -= cost
+	var drawn: int = 0
+	for _i in n:
+		if _draw_spell(p) != "":
+			drawn += 1
+	dice_label.text = "%s -- Black Market! Paid $%d and drew %d %s." % [_player_display_name(p.player_id), cost, drawn, "spell" if drawn == 1 else "spells"]
+	_log("%s paid $%d to the Black Market and drew %d spells." % [PLAYER_NAMES[p.player_id], cost, drawn])
+	_update_player_panels()
+
+
+func _milo_translate(p: Node2D, hand_index: int, color_name: String) -> void:
+	var spell_name: String = p.spell_hand[hand_index]
+	_spell_remove_at(p, hand_index)
+	_return_spell_to_deck(spell_name)
+	p.temp_attunement[color_name] = int(p.temp_attunement.get(color_name, 0)) + 1
+	dice_label.text = "%s -- Linguist! Discarded %s for +1 %s Temporary Attunement." % [_player_display_name(p.player_id), spell_name, color_name.capitalize().replace("_", " ")]
+	_log("%s discarded %s for +1 %s Attunement (Linguist)." % [PLAYER_NAMES[p.player_id], spell_name, color_name])
+	_update_player_panels()
+
+
+# Wimpy: offered whenever he'd pay an opponent and has no IOU. Returns true
+# if he wrote one (the payment then doesn't happen).
+func _wimpy_iou(payer: Node2D, amount: int, creditor: Node2D) -> bool:
+	if amount <= 0 or not _hero_has(payer.player_id, "wimpy") or not payer.iou.is_empty() or creditor == payer:
+		return false
+	var yes: bool
+	if payer.is_ai:
+		yes = amount >= 100
+	else:
+		var saved_slot: int = _prompt_slot
+		_prompt_slot = payer.player_id
+		_cf_open("Paying You Back: give %s an IOU for $%d instead of paying now?" % [PLAYER_NAMES[creditor.player_id], amount])
+		yes = await _cf_result()
+		_prompt_slot = saved_slot
+	if not yes:
+		return false
+	payer.iou = {"to": creditor.player_id, "amount": amount}
+	dice_label.text += "\n%s writes %s an IOU for $%d." % [_player_display_name(payer.player_id), PLAYER_NAMES[creditor.player_id], amount]
+	_log("%s gave %s an IOU for $%d (Paying You Back)." % [PLAYER_NAMES[payer.player_id], PLAYER_NAMES[creditor.player_id], amount])
+	_update_player_panels()
+	return true
+
+
+func _wimpy_repay(p: Node2D) -> void:
+	if p.iou.is_empty():
+		return
+	var to: int = int(p.iou["to"])
+	var amount: int = int(p.iou["amount"])
+	if p.money < amount:
+		return
+	_undo_clear()
+	p.money -= amount
+	if to >= 0 and to < players.size() and not players[to].is_bankrupt:
+		players[to].money += amount
+	p.iou = {}
+	dice_label.text = "%s pays back the $%d IOU to %s." % [_player_display_name(p.player_id), amount, PLAYER_NAMES[to]]
+	_log_payment(p.player_id, amount, PLAYER_NAMES[to])
+	_update_player_panels()
+
+
+# Danny Phantom: an armed Intangible turns this payment into $1 (once).
+func _intangible(payer: Node2D, amount: int) -> int:
+	if payer == null or not payer.intangible_active or amount <= 1:
+		return amount
+	payer.intangible_active = false
+	dice_label.text += "\nIntangible: %s pays $1 instead of $%d." % [_player_display_name(payer.player_id), amount]
+	_log("%s pays $1 instead of $%d (Intangible)." % [PLAYER_NAMES[payer.player_id], amount])
+	return 1
+
+
+# Colombus: Claiming Lands is activated (portrait) while an opponent's roll
+# is moving toward an unowned property -- _columbus_claim records it. When
+# they land there they can't buy it and pay him its base rent instead. If
+# the roll ends up somewhere else, the claim fizzles and he keeps the use.
+var _columbus_claim: Dictionary = {}
+
+
+# The unowned property the roll in flight is heading for, or -1.
+func _columbus_target() -> int:
+	if not _roll_in_flight or current_player < 0 or current_player >= players.size():
+		return -1
+	var idx: int = _roll_landing(players[current_player])
+	var info: Dictionary = board.get_space_info(idx)
+	if info.get("type", "") != "property" or board.spaces[idx].owner_id != -1:
+		return -1
+	return idx
+
+
+func _columbus_base_rent(space_index: int, roll: int) -> int:
+	var info: Dictionary = board.get_space_info(space_index)
+	var rents: Array = info.get("rents", [])
+	if str(info.get("color", "")) == "utility":
+		var mult: Array = info.get("rent_multipliers", [])
+		return int(mult[0]) * roll if not mult.is_empty() else 0
+	return int(rents[0]) if not rents.is_empty() else 0
+
+
+# The landing half: true if a claim on this space stopped the purchase.
+func _columbus_apply(lander: Node2D, space_index: int, roll: int) -> bool:
+	if _columbus_claim.is_empty() or int(_columbus_claim["space"]) != space_index or lander.player_id != current_player:
+		return false
+	var cid: int = int(_columbus_claim["by"])
+	_columbus_claim = {}
+	if cid < 0 or cid >= players.size() or players[cid].is_bankrupt or cid == lander.player_id:
+		return false
+	var col: Node2D = players[cid]
+	var name: String = str(board.get_space_info(space_index).get("name", ""))
+	var base: int = _columbus_base_rent(space_index, roll)
+	dice_label.text += "\nClaiming Lands! %s can't buy %s." % [PLAYER_NAMES[lander.player_id], name]
+	_log("%s claimed %s (Claiming Lands): %s can't buy it and owes $%d." % [PLAYER_NAMES[cid], name, PLAYER_NAMES[lander.player_id], base])
+	if base > 0:
+		await _charge_spell_payment(lander, base, col,
+			"%s pays %s $%d (Claiming Lands)." % [PLAYER_NAMES[lander.player_id], PLAYER_NAMES[cid], base],
+			"%s owes %s $%d (Claiming Lands)!" % [PLAYER_NAMES[lander.player_id], PLAYER_NAMES[cid], base], true)
+	return true
+
+
+# A claim the roll didn't land on: the use comes back.
+func _columbus_refund() -> void:
+	if _columbus_claim.is_empty():
+		return
+	var cid: int = int(_columbus_claim["by"])
+	_columbus_claim = {}
+	if cid >= 0 and cid < players.size():
+		players[cid].ability_charges["ult"] = int(players[cid].ability_charges.get("ult", 0)) + 1
+		_log("%s's Claiming Lands fizzled -- the roll went elsewhere (use returned)." % PLAYER_NAMES[cid])
+		_update_player_panels()
+
+
+# Frank Gallagher: no rent on a property with no houses on it (railroads and
+# utilities never have any).
+func _frank_waives(player: Node2D, space: Node2D, property_name: String) -> bool:
+	if not _hero_has(player.player_id, "frank") or space.house_count > 0:
+		return false
+	dice_label.text += "\nHobo: %s pays nothing on %s (no houses)." % [_player_display_name(player.player_id), property_name]
+	_log("%s pays nothing on %s (Hobo)." % [PLAYER_NAMES[player.player_id], property_name])
+	return true
+
+
+# Rick Sanchez: +3 Attunement to the one color all his unmortgaged
+# properties share (railroads give Black, as usual; utilities give none).
+func _rick_bonus(player: Node2D, color_name: String) -> int:
+	if not _hero_has(player.player_id, "rick"):
+		return 0
+	var only: String = ""
+	for idx in player.owned_property_indices:
+		if board.spaces[idx].is_mortgaged:
+			continue
+		var c: String = "railroad" if idx == 0 else str(board.get_space_info(idx).get("color", ""))
+		if c == "railroad":
+			c = "black"
+		if only == "":
+			only = c
+		elif c != only:
+			return 0
+	return 3 if only != "" and only == color_name else 0
+
+
+# Chirrut Imwe: no rent when his roll of doubles lands him on an opponent's
+# property.
+func _chirrut_waives(player: Node2D, property_name: String) -> bool:
+	if not _doubles_move or player.player_id != current_player or not _hero_has(player.player_id, "chirrut"):
+		return false
+	dice_label.text += "\nOne with the Force: %s rolled doubles, so they pay nothing on %s." % [_player_display_name(player.player_id), property_name]
+	_log("%s pays nothing on %s (One with the Force)." % [PLAYER_NAMES[player.player_id], property_name])
+	return true
+
+
+func _give_start_property(player: Node2D, space_index: int) -> void:
+	board.spaces[space_index].owner_id = player.player_id
+	player.owned_property_indices.append(space_index)
 
 
 # The base deck plus every expansion switched on for this game.
@@ -2133,7 +3057,7 @@ func _perform_roll_button_action() -> void:
 # Whether the current player could press Roll / End Turn right now. Shared by
 # button enablement and the host's validation of a remote roll intent.
 func _can_take_roll_action() -> bool:
-	if _in_debt or _awaiting_buy_decision or _trading or _casting_spell or _response_window_open:
+	if _in_debt or _awaiting_buy_decision or _trading or _casting_spell or _response_window_open or _ultimate_busy:
 		return false
 	var p: Node2D = players[current_player]
 	return not p.is_ai and not p.is_bankrupt
@@ -2428,12 +3352,15 @@ func _run_ai_turn_body() -> void:
 		# Spells first: anything worth casting before the dice (movement
 		# spells like Unstable Portal only work now) -- scripts/ai_spells.gd.
 		if not players[ai_index].is_placeholder_ai:
+			await _ai_use_ultimate(players[ai_index], "pre_roll")
 			await ai_spells.play_turn_spells(players[ai_index], "pre_roll")
 			if current_player != ai_index or players[ai_index].is_bankrupt or _returning_to_menu or not is_inside_tree():
 				return
-		var die1: int = randi_range(1, 6)
-		var die2: int = randi_range(1, 6)
-		await _perform_roll(die1, die2)
+		# (Guild Navigator's ultimate is this turn's move -- no roll after it.)
+		if not _awaiting_end_turn:
+			var die1: int = randi_range(1, 6)
+			var die2: int = randi_range(1, 6)
+			await _perform_roll(die1, die2)
 		if current_player != ai_index or players[ai_index].is_bankrupt or _returning_to_menu or not is_inside_tree():
 			return
 		if _awaiting_end_turn:
@@ -3223,7 +4150,7 @@ func _ensure_response_window(trigger: String = "", trigger_seat: int = -1) -> vo
 	_apply_auto_pause(trigger, trigger_seat)
 	_ai_react_dirty = true
 	_refresh_action_buttons()
-	dice_label.text += "\n(Press Space or your player number within %ss to pause from that player's perspective and react with an Instant spell.)" % String.num(seconds, 1)
+	dice_label.text += "\n(Press %s or your player number within %ss to pause from that player's perspective and react with an Instant spell.)" % [Hotkeys.key_name("pause_1"), String.num(seconds, 1)]
 
 	# window -> resolve one spell -> (maybe) another window -> ... until the
 	# stack is empty and there's nothing left to react to.
@@ -3241,15 +4168,16 @@ func _ensure_response_window(trigger: String = "", trigger_seat: int = -1) -> vo
 			# bail before touching a get_tree() that's about to go null.
 			if _returning_to_menu or not is_inside_tree():
 				return
-			var frozen: bool = _response_window_paused_by.has(true) or _casting_spell
+			var frozen: bool = _response_window_paused_by.has(true) or _casting_spell or _ultimate_freezes()
 			# Computer players size up what's happening (the roll in flight,
 			# the spell on top of the stack) and may pause to answer it with
 			# an Instant spell -- scripts/ai_spells.gd. Started, not awaited:
 			# its cast sets _casting_spell, which holds this window open.
 			if not frozen and _ai_react_dirty:
 				_ai_react_dirty = false
+				_ai_consider_oppenheimer()
 				ai_spells.consider_reactions()
-				frozen = _response_window_paused_by.has(true) or _casting_spell
+				frozen = _response_window_paused_by.has(true) or _casting_spell or _ultimate_freezes()
 			# Everyone has just unpaused: the walk starts over, and nothing
 			# closes before it's had its full time again.
 			if was_frozen and not frozen and _roll_in_flight:
@@ -3332,6 +4260,7 @@ func _resolve_top_of_stack() -> Dictionary:
 		if not _card_stays_in_play:
 			_return_spell_to_deck(entry["spell_name"])
 		_card_stays_in_play = false
+		await _process_norton_fees()
 	return entry
 
 
@@ -3566,11 +4495,14 @@ func _auto_pause_applies(opt: int, event: String, seat: int, trigger_seat: int) 
 # Ending zeroes just one die, so it never makes doubles by itself.) -1 means
 # no dice yet.
 func _dice_are_doubles() -> bool:
-	return _die1 == _die2 and _die1 >= 0
+	return (_die1 == _die2 and _die1 >= 0) or _tigger_roll
 
 
 func _perform_roll(die1: int, die2: int) -> void:
 	_undo_clear()  # any roll ends the undo window
+	# Tigger: his first roll each turn counts as doubles.
+	_tigger_roll = _hero_has(current_player, "tigger") and _rolls_this_turn == 0
+	_rolls_this_turn += 1
 	roll_button.disabled = true
 	admin_button.disabled = true
 	admin_properties_button.disabled = true
@@ -3686,6 +4618,8 @@ func _perform_roll(die1: int, die2: int) -> void:
 
 	# Doubles as the dice stand now, after anything cast during the window.
 	var is_double: bool = _dice_are_doubles()
+	if _tigger_roll and not _roll_cancelled:
+		dice_label.text += "\nHyperactive: Tigger's first roll counts as doubles."
 	if is_double != started_double and not _roll_cancelled:
 		if is_double:
 			_log("%s's dice are now doubles (%d + %d)." % [PLAYER_NAMES[current_player], _die1, _die2])
@@ -3708,11 +4642,13 @@ func _perform_roll(die1: int, die2: int) -> void:
 			dice_label.text += "\nRolled doubles! Released from Jail."
 			_log("%s left Jail (rolled doubles)." % PLAYER_NAMES[current_player])
 			grants_extra_turn = false
+			_doubles_move = true
 			await _move_player(player, roll)
+			_doubles_move = false
 		else:
 			player.jail_turns_left -= 1
 			if player.jail_turns_left <= 0:
-				var jail_fee: int = 50
+				var jail_fee: int = _intangible(player, 50)
 				if jail_fee > player.money:
 					# Can't cover the fine: raise it like any other debt
 					# (sell / mortgage / trade), or go bankrupt.
@@ -3738,18 +4674,23 @@ func _perform_roll(die1: int, die2: int) -> void:
 	else:
 		player.consecutive_doubles = (player.consecutive_doubles + 1) if is_double else 0
 
+		_doubles_move = is_double
 		if player.consecutive_doubles >= DOUBLES_JAIL_THRESHOLD:
 			_send_to_jail(player)
 			dice_label.text += "\nRolled doubles %d times in a row! Sent to Jail." % DOUBLES_JAIL_THRESHOLD
 			grants_extra_turn = false
+			await _process_norton_fees()
 		elif await _move_player(player, roll):
 			grants_extra_turn = false
+		_doubles_move = false
 
 	# However they ended up there (a spell during a debt screen, say), a
 	# player in Jail never gets a doubles extra turn.
 	if player.in_jail:
 		grants_extra_turn = false
 
+	_tigger_roll = false
+	_columbus_refund()
 	if grants_extra_turn:
 		dice_label.text += "\nExtra turn!"
 	elif player.is_bankrupt:
@@ -3794,7 +4735,7 @@ var _rw_flashed: Dictionary = {}
 # mirror on a client, so its piece behaves the same.
 func _roll_walk_frozen() -> bool:
 	return _response_window_paused_by.has(true) or _casting_spell or _resolving_stack \
-		or not _spell_stack_names().is_empty()
+		or not _spell_stack_names().is_empty() or _ultimate_freezes()
 
 
 func _update_roll_walk() -> void:
@@ -4422,7 +5363,8 @@ func _land_on_current_space(player: Node2D, roll: int) -> bool:
 	# this is a standalone check rather than part of the "type" chain below
 	# (Go's own type is always "", so it never matches anything there
 	# anyway). "Go" landing/passing money above still applies independently.
-	if player.current_space == 0 and board.spaces[0].owner_id != -1 and board.spaces[0].owner_id != player.player_id and not board.spaces[0].is_mortgaged:
+	if player.current_space == 0 and board.spaces[0].owner_id != -1 and board.spaces[0].owner_id != player.player_id and not board.spaces[0].is_mortgaged \
+			and not _chirrut_waives(player, "Terminus") and not _frank_waives(player, board.spaces[0], "Terminus"):
 		var terminus_owner: Node2D = players[board.spaces[0].owner_id]
 		var owned_railroads: int = _unmortgaged_railroad_count(board.spaces[0].owner_id)
 		var rent_amount: int = _apply_payment_reduction(player, _railroad_rent(owned_railroads, TERMINUS_RAILROAD_RENTS))
@@ -4447,6 +5389,7 @@ func _land_on_current_space(player: Node2D, roll: int) -> bool:
 			if await _pay_landing_charge(player, owed, owner, tax_text + " Owes ${amount}.", tax_text + " Paid ${amount}."):
 				return player.is_bankrupt
 		else:
+			tax_value = _intangible(player, tax_value)
 			if tax_value > player.money:
 				dice_label.text += "\nLanded on %s! Owes $%d." % [landed_info.get("name", ""), tax_value]
 				await _collect_debt(player, tax_value, null)
@@ -4457,15 +5400,23 @@ func _land_on_current_space(player: Node2D, roll: int) -> bool:
 			_log_payment(player.player_id, tax_value, "Free Parking")
 	elif landed_info.get("type", "") == "free_parking":
 		if free_parking_amount > 0:
-			player.money += free_parking_amount
-			dice_label.text += "\nLanded on Free Parking! +%d Money" % free_parking_amount
-			_log("%s collected $%d from Free Parking." % [PLAYER_NAMES[player.player_id], free_parking_amount])
-			free_parking_amount = 0
+			# Smaug: his opponents take at most $200; the rest stays.
+			var take: int = free_parking_amount
+			for w in players.size():
+				if w != player.player_id and _hero_has(w, "smaug"):
+					take = mini(take, 200)
+			player.money += take
+			dice_label.text += "\nLanded on Free Parking! +%d Money" % take
+			if take < free_parking_amount:
+				dice_label.text += " (Hoarder: Smaug keeps the other $%d in the pot)" % (free_parking_amount - take)
+			_log("%s collected $%d from Free Parking." % [PLAYER_NAMES[player.player_id], take])
+			free_parking_amount -= take
 		else:
 			dice_label.text += "\nLanded on Free Parking!"
 	elif landed_info.get("type", "") == "go_to_jail":
 		_send_to_jail(player)
 		dice_label.text += "\nLanded on Go To Jail! Sent to Jail."
+		await _process_norton_fees()
 		return true
 	elif landed_info.get("type", "") == "magic_forest":
 		dice_label.text += "\nLanded on Magic Forest!"
@@ -4477,7 +5428,9 @@ func _land_on_current_space(player: Node2D, roll: int) -> bool:
 		var space: Node2D = board.spaces[player.current_space]
 		var property_name: String = landed_info.get("name", "")
 		var price: int = landed_info.get("price", 0)
-		if space.owner_id == -1:
+		if space.owner_id == -1 and await _columbus_apply(player, player.current_space, roll):
+			pass
+		elif space.owner_id == -1:
 			dice_label.text += "\nLanded on %s ($%d)." % [property_name, price]
 			# A peek at what the player would actually pay, without consuming
 			# anything yet -- only an actual purchase (below) should use it up.
@@ -4499,6 +5452,7 @@ func _land_on_current_space(player: Node2D, roll: int) -> bool:
 				_log("%s bought %s for $%d." % [PLAYER_NAMES[player.player_id], property_name, final_price])
 				_note_ownership(player.current_space)
 				_seat_props_bought[player.player_id] += 1
+				await _bob_offer_house(player, player.current_space)
 			else:
 				dice_label.text += "\nDeclined to buy %s." % property_name
 		elif space.owner_id != player.player_id and space.is_mortgaged:
@@ -4544,6 +5498,10 @@ func _land_on_current_space(player: Node2D, roll: int) -> bool:
 
 			if charged and _word_of_binding_waives(player, player.current_space):
 				charged = false
+			if charged and _chirrut_waives(player, property_name):
+				charged = false
+			if charged and _frank_waives(player, space, property_name):
+				charged = false
 			if charged:
 				rent_amount = _apply_payment_reduction(player, rent_amount)
 				var owner: Node2D = players[space.owner_id]
@@ -4562,6 +5520,7 @@ func _land_on_current_space(player: Node2D, roll: int) -> bool:
 # applied to tax (paid to Free Parking, not an opponent) or to trades
 # (a negotiated exchange, not something "you would pay").
 func _apply_payment_reduction(payer: Node2D, amount: int) -> int:
+	amount = _intangible(payer, amount)
 	if payer.payment_reduction_buffer <= 0:
 		return amount
 	var reduced: int = maxi(0, amount - payer.payment_reduction_buffer)
@@ -4584,6 +5543,7 @@ func _apply_payment_reduction(payer: Node2D, amount: int) -> int:
 # only the very last payment would ever be visible, even though every
 # payment still actually happened.
 func _charge_spell_payment(payer: Node2D, amount: int, creditor: Node2D, resolve_message: String, debt_message: String, append: bool = false) -> void:
+	amount = _intangible(payer, amount)
 	# Shielded From Harm only covers money paid to other players.
 	if creditor != null:
 		amount = _shield_reduce(payer, amount)
@@ -4594,6 +5554,8 @@ func _charge_spell_payment(payer: Node2D, amount: int, creditor: Node2D, resolve
 		if redirect["redirected"]:
 			amount = redirect["amount"]
 			creditor = null
+	if creditor != null and await _wimpy_iou(payer, amount, creditor):
+		return
 	if amount > payer.money:
 		if append:
 			dice_label.text += "\n" + debt_message
@@ -4853,6 +5815,7 @@ func _raise_money(player: Node2D, amount: int, creditor: Node2D, cancellable: bo
 		# A money spell first, if it holds one that helps (Taxes, Smite...) --
 		# scripts/ai_spells.gd. Resolving it may already have settled this.
 		if not player.is_placeholder_ai and not cancellable:
+			await _ai_use_ultimate(player, "debt")
 			await ai_spells.raise_money_with_spells(player, amount)
 			if entry["outcome"] != "":
 				return String(entry["outcome"])
@@ -4958,7 +5921,7 @@ func _refresh_action_buttons() -> void:
 	# but before the move (a Dodge picker, a debt screen) must not let the
 	# roller press Roll again and start a second roll on top of this one.
 	roll_button.disabled = limited_to_selling or lock or house_mode or _roll_in_flight
-	roll_button.text = "End Turn (R)" if _awaiting_end_turn else "Roll (R)"
+	roll_button.text = ("End Turn" if _awaiting_end_turn else "Roll") + Hotkeys.tag("roll")
 	admin_button.disabled = limited_to_selling or lock or _awaiting_end_turn or host_only or house_mode
 	admin_properties_button.disabled = limited_to_selling or lock or host_only or house_mode
 	admin_spells_button.disabled = limited_to_selling or lock or host_only or house_mode
@@ -4994,7 +5957,7 @@ func _refresh_action_buttons() -> void:
 		decline_trade_button.disabled = not can_propose
 		trader1_money_edit.editable = can_propose
 		trader2_money_edit.editable = can_propose
-		offer_trade_button.text = "Accept Trade (Y)" if _trade_can_accept else "Offer Trade (Y)"
+		offer_trade_button.text = ("Accept Trade" if _trade_can_accept else "Offer Trade") + Hotkeys.tag("yes")
 
 
 func _on_trade_pressed() -> void:
@@ -5155,7 +6118,7 @@ func _mark_trade_modified() -> void:
 
 
 func _update_trade_action_button() -> void:
-	offer_trade_button.text = "Accept Trade (Y)" if _trade_can_accept else "Offer Trade (Y)"
+	offer_trade_button.text = ("Accept Trade" if _trade_can_accept else "Offer Trade") + Hotkeys.tag("yes")
 
 
 # The single action button does double duty: it sends the current terms to
@@ -5762,6 +6725,7 @@ func _buy_property_via_spell(buyer: Node2D, space_index: int, price: int, seller
 	_sort_owned_properties(buyer)
 	_seat_props_bought[buyer.player_id] += 1
 	_update_player_panels()
+	await _bob_offer_house(buyer, space_index)
 	return true
 
 
@@ -5875,6 +6839,7 @@ func _color_attunement(player: Node2D, color_name: String) -> int:
 		return 0
 	var attunement: int = _count_unmortgaged_in_group(player.player_id, color_name) + player.temp_attunement.get(color_name, 0)
 	attunement += _natural_magician_bonus(player) + _power_sink_attunement(player, color_name)
+	attunement += _rick_bonus(player, color_name)
 	if color_name == "black":
 		# Railroads provide Black Attunement too, on top of any owned "black"
 		# properties (there are none) or burned/granted Temp Attunement --
@@ -6193,7 +7158,32 @@ func _refresh_symbol_popup() -> void:
 	title.add_theme_font_size_override("font_size", 20)
 	title.add_theme_color_override("font_color", PLAYER_COLORS[i])
 	box.add_child(title)
-	if kind == "jail":
+	if kind == "hero":
+		var hero: String = _hero_of(i)
+		title.text = "%s -- %s, %s" % [PLAYER_NAMES[i], Heroes.hero_name(hero), Heroes.subtitle(hero)]
+		var d := Label.new()
+		d.text = str(Heroes.get_hero(hero).get("description", ""))
+		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		d.custom_minimum_size.x = 380
+		d.add_theme_font_size_override("font_size", 19)
+		box.add_child(d)
+		var state: String = _ultimate_state(i)
+		if not players[i].iou.is_empty():
+			var o := Label.new()
+			o.text = "IOU: owes %s $%d -- click the portrait to pay it back." % [PLAYER_NAMES[int(players[i].iou["to"])], int(players[i].iou["amount"])]
+			o.add_theme_font_size_override("font_size", 17)
+			o.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45))
+			box.add_child(o)
+			state = ""
+		elif Heroes.is_repeatable(hero):
+			state = ""
+		if state != "":
+			var u := Label.new()
+			u.text = "Ultimate used." if state == "used" else "Ultimate ready -- click the portrait to use it."
+			u.add_theme_font_size_override("font_size", 17)
+			u.add_theme_color_override("font_color", Color(0.6, 0.6, 0.65) if state == "used" else Color(1.0, 0.82, 0.3))
+			box.add_child(u)
+	elif kind == "jail":
 		var turns: int = int(players[i].jail_turns_left)
 		var l := Label.new()
 		l.text = "%d %s left in Jail" % [turns, "turn" if turns == 1 else "turns"]
@@ -6652,7 +7642,7 @@ func _begin_spell_cast(hand_index: int, player_index: int) -> void:
 	if _trading:
 		_handle_trade_spell_click(hand_index, player_index)
 		return
-	if _casting_spell:
+	if _casting_spell or _ultimate_freezes():
 		return
 	var caster: Node2D = players[player_index]
 	if caster.is_bankrupt or caster.is_ai:
@@ -6728,7 +7718,7 @@ func _begin_spell_cast(hand_index: int, player_index: int) -> void:
 # the bot pauses first, exactly as a human must. Returns true if the spell
 # went onto the stack.
 func _ai_cast_spell(caster: Node2D, hand_index: int, level: int, plan: Dictionary, reaction: bool) -> bool:
-	if _casting_spell or caster.is_bankrupt or _returning_to_menu:
+	if _casting_spell or _ultimate_freezes() or caster.is_bankrupt or _returning_to_menu:
 		return false
 	# Mid-resolution only to earn its way out of a debt that resolution caused
 	# (the same exception a human gets -- see _ensure_response_window).
@@ -7180,6 +8170,7 @@ func _finish_cast(caster: Node2D, spell_name: String, level: int, resolve: Calla
 	_pending_spell_target_marks = []
 	_pending_spell_target_label = ""
 	_log("%s cast %s at Level %d%s." % [PLAYER_NAMES[caster.player_id], spell_name, level, target_suffix])
+	_shaggy_check(caster)
 	# Anti-Magic Law: countered on the spot -- nothing to respond to.
 	if _anti_magic_counters(caster, stack_id):
 		if caster.player_id >= 0 and caster.player_id < _response_window_paused_by.size():
@@ -8774,6 +9765,8 @@ func _pay_landing_charge(player: Node2D, amount: int, owner: Node2D, owes_text: 
 	if redirect["redirected"]:
 		amount = redirect["amount"]
 		creditor = null
+	if creditor != null and await _wimpy_iou(player, amount, creditor):
+		return false
 	if amount > player.money:
 		dice_label.text += owes_text.replace("{amount}", str(amount))
 		await _collect_debt(player, amount, creditor)
@@ -10591,6 +11584,12 @@ func _send_to_jail(player: Node2D, turns: int = JAIL_SENTENCE_TURNS) -> void:
 	# A fresh stint -- no Cramped Cell from an earlier one carries over.
 	player.cramped_cell_debts.clear()
 	_log("%s was sent to Jail." % PLAYER_NAMES[player.player_id])
+	# Samuel Norton collects once whatever sent them there has played out
+	# (_process_norton_fees -- it may open a debt screen, so it's awaited).
+	for w in players.size():
+		if w != player.player_id and _hero_has(w, "norton"):
+			_norton_pending.append(player.player_id)
+			break
 
 
 # Skips bankrupt players, who no longer take turns. Bounded by players.size()
@@ -10620,6 +11619,8 @@ func _advance_to_next_active_player() -> void:
 		player.pilgrimage_spaces.clear()
 		player.go_for_the_kill_amount = 0
 		player.rolled_doubles_this_turn = false
+		player.shaggy_drew_this_turn = false
+		player.intangible_active = false
 
 	for i in players.size():
 		current_player = (current_player + 1) % players.size()
@@ -10627,6 +11628,7 @@ func _advance_to_next_active_player() -> void:
 			# Temporary Attunement (from burning spells) only lasts until the
 			# start of the turn it was gained on.
 			players[current_player].temp_attunement.clear()
+			_rolls_this_turn = 0
 			_turn_number += 1
 			_log_turn_start(current_player)
 			_autosave()
@@ -10675,6 +11677,7 @@ func _update_player_panels() -> void:
 		player_portraits[i].set_info(PLAYER_NAMES[i], players[i].money)
 		# Jail is the symbol on the picture now (hover for the turns left).
 		player_portraits[i].set_jailed(players[i].in_jail and not players[i].is_bankrupt)
+		player_portraits[i].set_hero(_hero_of(i) != "", _ultimate_state(i), _charges_left(i) if _hero_of(i) != "" else 0)
 		var status: String = "" if players[i].in_jail and not players[i].is_bankrupt and not players[i].is_disconnected \
 			else _player_display_name(i).trim_prefix(PLAYER_NAMES[i]).strip_edges()
 		player_header_labels[i].text = "%s%s%s" % [status, hero_marker, pause_marker]
@@ -10811,6 +11814,8 @@ func _restore_save(save: Dictionary) -> void:
 		p.temp_attunement = (ps.get("attunement", {}) as Dictionary).duplicate()
 		p.cramped_cell_debts = _cramped_cell_from_save(ps.get("cramped_cell", []))
 		p.fated_ending = _fated_ending_from_save(ps.get("fated_ending", {}))
+		p.ability_charges = (ps.get("charges", {}) as Dictionary).duplicate()
+		p.iou = (ps.get("iou", {}) as Dictionary).duplicate()
 		p.position = board.get_space_center(p.current_space) + MARKER_OFFSETS[i]
 		# Seat control comes from the config, not from whatever stand-in was
 		# driving it when the save was made (the host's "Take Player's Turn").
@@ -10984,6 +11989,8 @@ func _build_snapshot() -> Dictionary:
 			"attunement": p.temp_attunement.duplicate(),
 			"cramped_cell": p.cramped_cell_debts.duplicate(true),
 			"fated_ending": p.fated_ending.duplicate(),
+			"charges": p.ability_charges.duplicate(),
+			"iou": p.iou.duplicate(),
 		})
 	var space_states: Array = []
 	for s in board.spaces:
@@ -11103,6 +12110,8 @@ func _apply_snapshot(snap: Dictionary) -> void:
 		p.temp_attunement = (ps.get("attunement", {}) as Dictionary).duplicate()
 		p.cramped_cell_debts = _cramped_cell_from_save(ps.get("cramped_cell", []))
 		p.fated_ending = _fated_ending_from_save(ps.get("fated_ending", {}))
+		p.ability_charges = (ps.get("charges", {}) as Dictionary).duplicate()
+		p.iou = (ps.get("iou", {}) as Dictionary).duplicate()
 		_client_apply_walk(p, ps.get("walk", []))
 
 	var space_states: Array = snap.get("spaces", [])

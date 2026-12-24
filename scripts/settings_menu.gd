@@ -1,8 +1,10 @@
 extends PopupPanel
 
 # Small settings window opened from the Start Menu and the in-game pause menu.
-# Controls: Resolution, Music Volume, Pause Options, Wizard Vision and the
-# Roll / Spell Response Windows. All are applied
+# Controls: Resolution, Music Volume, Pause Options, Wizard Vision, the
+# Roll / Spell Response Windows, and a Hot Keys button (hotkeys_menu.gd,
+# rebinding the game's keys; main.gd relabels its buttons via
+# hotkeys_changed). All are applied
 # immediately, saved to user://settings.cfg, and restored on the next launch
 # (resolution via apply_saved() from start_menu.gd; music volume by the Music
 # autoload; pause option read by main.gd, live via pause_option_changed).
@@ -29,6 +31,8 @@ signal wizard_vision_changed(on: bool)
 signal response_time_changed(seconds: float)
 # Fired when the Spell Response Window changes (main.gd reacts live).
 signal spell_response_time_changed(seconds: float)
+# Fired when a hot key is rebound (main.gd relabels its buttons).
+signal hotkeys_changed
 
 # Roll Response Window ("response_time" in the config): how long a rolled
 # piece walks -- and so how long everyone has to pause and react -- after the
@@ -47,7 +51,7 @@ enum PauseOption { MANUAL, HALF_CONTROL, FULL_CONTROL }
 const PAUSE_OPTION_LABELS: Array[String] = ["Manual", "Half-Control", "Full Control"]
 
 const CONFIG_PATH: String = "user://settings.cfg"
-const POPUP_SIZE: Vector2i = Vector2i(600, 554)
+const POPUP_SIZE: Vector2i = Vector2i(600, 612)
 # Extra height when the Host tools section is showing.
 const HOST_TOOLS_EXTRA_HEIGHT: int = 270
 
@@ -77,6 +81,8 @@ const RESOLUTIONS: Array[Vector2i] = [
 @onready var unpause_player_button: Button = $VBox/HostTools/UnpausePlayerButton
 @onready var close_button: Button = $VBox/CloseButton
 
+var hotkeys_menu: HotkeysMenu
+
 # The current Pause Options selection (mirrors the dropdown; read by main.gd).
 var pause_option: int = PauseOption.MANUAL
 # Wizard Vision on/off (the roll-prediction arrow + landing highlight). Read
@@ -85,6 +91,19 @@ var wizard_vision_on: bool = true
 
 
 func _ready() -> void:
+	# Hot Keys: a button above Close, opening its own window.
+	var hotkeys_button := Button.new()
+	hotkeys_button.name = "HotkeysButton"
+	hotkeys_button.text = "Hot Keys..."
+	hotkeys_button.custom_minimum_size = close_button.custom_minimum_size
+	hotkeys_button.add_theme_font_size_override("font_size", 22)
+	close_button.get_parent().add_child(hotkeys_button)
+	close_button.get_parent().move_child(hotkeys_button, close_button.get_index())
+	hotkeys_menu = HotkeysMenu.new()
+	add_child(hotkeys_menu)
+	hotkeys_menu.changed.connect(func() -> void: hotkeys_changed.emit())
+	hotkeys_button.pressed.connect(hotkeys_menu.open)
+
 	for res in RESOLUTIONS:
 		resolution_option.add_item("%d x %d" % [res.x, res.y])
 	resolution_option.selected = _index_of(_load_resolution())

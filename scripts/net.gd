@@ -496,7 +496,7 @@ func begin_hero_select(admin_mode: bool, quickstart: bool, blitzstart: bool) -> 
 	hero_select_active = true
 	var types: Array[int] = _seat_types()
 	for i in SLOT_COUNT:
-		hero_picks[i] = Heroes.default_ai_hero() if types[i] == GameState.PlayerType.COMPUTER else ""
+		hero_picks[i] = ""   # Computer seats get theirs at the start (start_game)
 	_broadcast_hero_state()
 
 
@@ -544,6 +544,11 @@ func _submit_hero_pick(hero_id: String) -> void:
 func _set_pick(peer_id: int, hero_id: String) -> void:
 	if not hero_select_active or Heroes.get_hero(hero_id).is_empty():
 		return
+	# No two players with the same hero: someone else already has it.
+	for i in SLOT_COUNT:
+		if hero_picks[i] == hero_id and slot_peer[i] != peer_id:
+			_broadcast_hero_state()
+			return
 	for i in SLOT_COUNT:
 		if slot_peer[i] == peer_id and (slots[i] == Slot.HOST or slots[i] == Slot.TAKEN):
 			hero_picks[i] = hero_id
@@ -570,6 +575,11 @@ func start_game(admin_mode: bool, quickstart: bool, blitzstart: bool) -> void:
 		if slot_peer[i] > 1 and peer_token.has(slot_peer[i]) and peer_token[slot_peer[i]] != "":
 			token_slot[peer_token[slot_peer[i]]] = i
 	var names: Array = _seat_names()
+	if hero_select_active:
+		var st: Array[int] = _seat_types()
+		for i in SLOT_COUNT:
+			if st[i] == GameState.PlayerType.COMPUTER:
+				hero_picks[i] = Heroes.default_ai_hero(hero_picks)
 	var heroes: Array = hero_picks.duplicate() if hero_select_active else []
 	hero_select_active = false
 	_recv_start.rpc(types, slot_peer, admin_mode, quickstart, blitzstart, names, GameState.expansions, heroes, _start_markers())

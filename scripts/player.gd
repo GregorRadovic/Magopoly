@@ -102,6 +102,16 @@ var pilgrimage_spaces: Array[int] = []
 var go_for_the_kill_amount: int = 0
 # Critical Hit's "if you rolled doubles this turn".
 var rolled_doubles_this_turn: bool = false
+# Shaggy (Hero Mode): his once-per-turn draw has happened this turn.
+var shaggy_drew_this_turn: bool = false
+
+# Hero Mode: uses left of this player's hero abilities ({kind: count}, see
+# Heroes.charges) -- set at the start of the game.
+var ability_charges: Dictionary = {}
+# Danny Phantom: their next payment this turn is $1.
+var intangible_active: bool = false
+# Wimpy: his IOU, {} or {"to": player id, "amount": int}.
+var iou: Dictionary = {}
 
 # Fated Ending -- NOT a "this turn" buff: applied to this player's next roll
 # on a later turn. {} = none, else {"level": int, "caster": player id}.

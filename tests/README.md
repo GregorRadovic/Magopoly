@@ -92,3 +92,12 @@ GitHub workflow.
   face-down pile on your row does nothing, name tabs with two humans at one
   screen; and clicking outside an optional card picker closes it and takes
   the blur down. Uses real mouse clicks.
+- `hotkey_tests.tscn` -- Settings -> Hot Keys: rebinding moves an action to
+  its new key (the old one stops), a key in use swaps, buttons / prompts /
+  the tutorial relabel, pause keys follow, and the Hot Keys window binds,
+  cancels (Esc, staying open), clears (Backspace) and resets on real key
+  presses. Backs up and restores user://settings.cfg.
+- `hero_tests.tscn` -- Hero Mode's heroes' start-of-game bonuses (batch 1:
+  starting properties; batch 2: money, going first, spells), applied before
+  Quickstart / BlitzStart's random properties without overlaps, and two
+  players with the same hero.

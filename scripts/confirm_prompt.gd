@@ -58,10 +58,9 @@ func _ready() -> void:
 	yes_button.pressed.connect(_on_yes)
 	no_button.pressed.connect(_on_no)
 	# Y / N answer the prompt while it has the keyboard.
-	yes_button.shortcut = _key_shortcut(KEY_Y)
-	no_button.shortcut = _key_shortcut(KEY_N)
 	yes_button.shortcut_in_tooltip = false
 	no_button.shortcut_in_tooltip = false
+	apply_hotkeys()
 	popup_hide.connect(_on_popup_hide)
 	set_process(false)
 	_card_row = HBoxContainer.new()
@@ -194,6 +193,15 @@ func _fit_height() -> void:
 	var h: int = roundi(vbox.get_combined_minimum_size().y + 2.0 * CARD_LAYOUT_MARGIN)
 	if h < size.y:
 		popup_centered(Vector2i(size.x, h))
+
+
+# Yes / No follow the Yes and No hot keys (Settings -> Hot Keys), in their
+# shortcuts and their labels: "Yes (Y)", "No (N)" by default.
+func apply_hotkeys() -> void:
+	yes_button.shortcut = _key_shortcut(Hotkeys.key("yes")) if Hotkeys.key("yes") != KEY_NONE else null
+	no_button.shortcut = _key_shortcut(Hotkeys.key("no")) if Hotkeys.key("no") != KEY_NONE else null
+	yes_button.text = "Yes" + Hotkeys.tag("yes")
+	no_button.text = "No" + Hotkeys.tag("no")
 
 
 func _key_shortcut(key: Key) -> Shortcut:

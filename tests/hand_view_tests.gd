@@ -28,6 +28,7 @@ func _ready() -> void:
 	_m._update_player_panels()
 	await _frames(10)
 	await _t_hand_shown()
+	await _t_hover_stays_under_popups()
 	await _t_pile_not_clickable()
 	await _t_click_casts()
 	await _t_trade_click_offers()
@@ -86,6 +87,25 @@ func _t_hand_shown() -> void:
 	check("hand: one card per spell", _m._hand_fan.card_holders().size() == 3)
 	check("hand: the panel sits below the Players panel",
 		_m.hand_panel.get_global_rect().position.y >= ($"/root".get_node(str(_m.get_path())).get_node("UI/PlayersPanel") as Control).get_global_rect().end.y)
+
+
+func _t_hover_stays_under_popups() -> void:
+	var holder: Control = _m._hand_fan.card_holders()[0]
+	var w: Vector2 = get_tree().root.get_final_transform() * _card_spot(0)
+	var move := InputEventMouseMotion.new()
+	move.position = w
+	move.global_position = w
+	get_tree().root.push_input(move)
+	await _frames(10)
+	check("hover: the hovered card is drawn in front of its neighbours", holder.get_index() == holder.get_parent().get_child_count() - 1)
+	check("hover: ...but not lifted over popups (no z_index boost)", holder.z_index == 0 and holder.scale.x > 1.0)
+	var away: Vector2 = get_tree().root.get_final_transform() * Vector2(400, 400)
+	move = InputEventMouseMotion.new()
+	move.position = away
+	move.global_position = away
+	get_tree().root.push_input(move)
+	await get_tree().create_timer(0.2).timeout   # the shrink takes 0.1s
+	check("hover: moving off puts it back in its place", holder.get_index() == 0 and is_equal_approx(holder.scale.x, 1.0))
 
 
 func _t_pile_not_clickable() -> void:

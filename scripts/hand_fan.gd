@@ -78,6 +78,7 @@ func show_entries(entries: Array) -> void:
 		holder.size = card_size
 		holder.pivot_offset = Vector2(card_size.x * 0.5, card_size.y)
 		holder.rotation = deg_to_rad(FAN_DEG * 0.5 * t)
+		holder.set_meta("slot", k)
 		_row.add_child(holder)
 		var mini: Control = MINI_CARD_SCENE.instantiate()
 		mini.custom_minimum_size = card_size
@@ -123,15 +124,19 @@ func _add_highlight(holder: Control, tag: String) -> void:
 	holder.add_child(label)
 
 
-# The hovered card grows a little and draws above everything covering it.
+# The hovered card grows a little and draws above the cards covering it --
+# by moving to the end of the row (drawn last), not by raising its z_index,
+# which would lift it over everything else on screen too (a popup's blur).
 func _hover(holder: Control, on: bool) -> void:
-	if not is_instance_valid(holder):
+	if not is_instance_valid(holder) or holder.get_parent() != _row:
 		return
-	holder.z_index = 10 if on else 0
+	_row.move_child(holder, _row.get_child_count() - 1 if on else int(holder.get_meta("slot", 0)))
 	var tw: Tween = holder.create_tween()
 	tw.tween_property(holder, "scale", Vector2.ONE * (HOVER_SCALE if on else 1.0), 0.1).set_ease(Tween.EASE_OUT)
 
 
-# The cards as laid out (tests and screenshots).
+# The cards in hand order (tests and screenshots).
 func card_holders() -> Array:
-	return _row.get_children()
+	var out: Array = _row.get_children()
+	out.sort_custom(func(a, b): return int(a.get_meta("slot", 0)) < int(b.get_meta("slot", 0)))
+	return out

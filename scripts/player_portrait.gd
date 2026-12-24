@@ -14,6 +14,8 @@ extends Control
 # hero_box.gd) until real portraits exist.
 
 signal symbol_hovered(kind: String, on: bool, rect: Rect2)
+# Hero Mode: the picture was clicked (use the hero's ability).
+signal picture_clicked
 
 const PICTURE_SIZE: Vector2 = Vector2(140, 140)
 const MONEY_ROW_H: float = 34.0
@@ -31,18 +33,25 @@ const SYMBOL_TIPS: Dictionary = {
 	"ongoing": "Ongoing enchantments",
 	"landmarks": "Landmarks",
 	"jail": "In Jail",
+	"hero": "Hero",
 }
+const GOLD: Color = Color(1.0, 0.8, 0.25)
 const BG: Color = Color(0.2, 0.2, 0.24)
 const SILHOUETTE: Color = Color(0.46, 0.47, 0.53)
 const NAME_SIZE: int = 20
 const MONEY_SIZE: int = 26
 
 var player_color: Color = Color.WHITE
+var picture: Texture2D = null   # Hero Mode: the hero's portrait
 var _name_label: Label
 var _money_label: Label
 var _symbol_row: HBoxContainer
 var _symbols: Dictionary = {}
 var _jail_icon: TextureRect
+var _hero_zone: Control
+# Hero Mode: "" (no clickable ability), "ready" or "used"; uses left.
+var ultimate_state: String = ""
+var charges_left: int = 0
 
 
 func _init() -> void:
@@ -54,6 +63,23 @@ func _init() -> void:
 	_name_label.position = Vector2(4, 2)
 	_name_label.size = Vector2(PICTURE_SIZE.x - 8, 30)
 	add_child(_name_label)
+
+	# Hovering the picture shows the hero; clicking it uses their ability.
+	# Under the Jail symbol (added after), so that keeps its own tooltip.
+	_hero_zone = Control.new()
+	_hero_zone.name = "HeroZone"
+	_hero_zone.position = Vector2.ZERO
+	_hero_zone.size = PICTURE_SIZE
+	_hero_zone.mouse_filter = Control.MOUSE_FILTER_STOP
+	_hero_zone.mouse_default_cursor_shape = Control.CURSOR_HELP
+	_hero_zone.visible = false
+	_hero_zone.mouse_entered.connect(func() -> void: symbol_hovered.emit("hero", true, _hero_zone.get_global_rect()))
+	_hero_zone.mouse_exited.connect(func() -> void: symbol_hovered.emit("hero", false, _hero_zone.get_global_rect()))
+	_hero_zone.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			picture_clicked.emit())
+	add_child(_hero_zone)
+	_symbols["hero"] = _hero_zone
 
 	_jail_icon = _make_icon(JAIL_TEXTURE, JAIL_SIZE, "jail")
 	_jail_icon.name = "Jail"
@@ -151,6 +177,22 @@ func set_symbols(attunement: int, ongoing: int, landmarks: int) -> void:
 	_update_size()
 
 
+func set_picture(tex: Texture2D) -> void:
+	picture = tex
+	queue_redraw()
+
+
+# Hero Mode: whether this seat has a hero (hover info), and its ability's
+# state -- a gold border with the uses left while it's "ready".
+func set_hero(has_hero: bool, state: String, uses: int = 0) -> void:
+	_hero_zone.visible = has_hero
+	_hero_zone.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if state == "ready" else Control.CURSOR_HELP
+	if state != ultimate_state or uses != charges_left:
+		ultimate_state = state
+		charges_left = uses
+		queue_redraw()
+
+
 func set_jailed(jailed: bool) -> void:
 	if _jail_icon.visible == jailed:
 		return
@@ -177,6 +219,14 @@ func get_money_text() -> String:
 func _draw() -> void:
 	var r := Rect2(Vector2.ZERO, PICTURE_SIZE)
 	draw_rect(r, BG)
+	if picture:
+		draw_texture_rect(picture, r, false)
+		# Darken the top so the name reads over the picture.
+		for k in 30:
+			draw_rect(Rect2(0, k, r.size.x, 1), Color(0, 0, 0, 0.55 * (1.0 - k / 30.0)))
+		draw_rect(r, player_color.darkened(0.2), false, 3.0)
+		_draw_ultimate(r)
+		return
 	# Same silhouette as the hero-select placeholder, set a little lower so
 	# the name has room above the head.
 	var area := Rect2(Vector2(8, 24), Vector2(r.size.x - 16, r.size.y - 24))
@@ -188,3 +238,27 @@ func _draw() -> void:
 	draw_rect(shoulders, SILHOUETTE)
 	draw_circle(Vector2(cx, shoulders.position.y + 2), area.size.x * 0.32, SILHOUETTE)
 	draw_rect(r, player_color.darkened(0.2), false, 3.0)
+	_draw_ultimate(r)
+
+
+# A ready ability: a gold frame and a gold star badge (bottom left) with the
+# number of uses left when there's more than one.
+func _draw_ultimate(r: Rect2) -> void:
+	if ultimate_state != "ready":
+		return
+	draw_rect(r.grow(-1.5), GOLD, false, 4.0)
+	var c := Vector2(r.position.x + 18, r.end.y - 18)
+	draw_circle(c, 14, Color(0.1, 0.08, 0.04, 0.9))
+	draw_circle(c, 14, GOLD, false, 2.0)
+	var pts := PackedVector2Array()
+	for k in 10:
+		var a: float = -PI / 2 + k * PI / 5
+		var rad: float = 10.0 if k % 2 == 0 else 4.2
+		pts.append(c + Vector2(cos(a), sin(a)) * rad)
+	draw_colored_polygon(pts, GOLD)
+	if charges_left > 1:
+		var font: Font = get_theme_default_font()
+		var t: String = "x%d" % charges_left
+		var pos := Vector2(c.x + 17, c.y + 7)
+		draw_string_outline(font, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, 5, Color(0.05, 0.05, 0.07))
+		draw_string(font, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, GOLD)

@@ -2,10 +2,12 @@ extends Control
 
 # Hero Mode's hero selection, between game setup and the game itself.
 #
-# The roster shows Heroes.ROSTER_SIZE boxes: every defined hero (locked ones
-# as padlocked tiles saying what level unlocks them) and "coming soon" tiles
-# for the rest. Each human picks a hero they've unlocked; Computer seats get
-# Heroes.default_ai_hero().
+# The roster shows every hero (locked ones as padlocked tiles saying what
+# level unlocks them). Each human picks a hero they've unlocked that nobody
+# else has (a hero another seat has is shown with their name on it); Random
+# picks one for them. Computer seats get a random hero nobody picked when the
+# game starts (Heroes.default_ai_hero). A player with no unlocked hero left
+# may take any hero that's free.
 #
 # Local game: humans pick in turn on this screen (click a seat to change its
 # pick); Start begins the game. Online: each player picks for their own seat
@@ -29,6 +31,7 @@ const MUTED: Color = Color(0.65, 0.7, 0.8)
 @onready var wait_label: Label = $Margin/VBox/Bottom/Buttons/WaitLabel
 
 var _boxes: Array = []
+var random_button: Button
 # Local game only: seat -> hero id, and the seat currently choosing.
 var _local_picks: Array[String] = ["", "", "", "", "", "", "", ""]
 var _active_seat: int = -1
@@ -47,26 +50,29 @@ func _ready() -> void:
 		wait_label.visible = not Net.hosting
 	else:
 		wait_label.visible = false
-		for i in GameState.MAX_PLAYERS:
-			if GameState.player_types[i] == GameState.PlayerType.COMPUTER:
-				_local_picks[i] = Heroes.default_ai_hero()
 		_active_seat = _next_unpicked_human(-1)
 	_show_detail(-1)
 	_refresh()
 
 
 func _build_roster() -> void:
-	for i in Heroes.ROSTER_SIZE:
+	random_button = Button.new()
+	random_button.name = "RandomButton"
+	random_button.text = "Random"
+	random_button.add_theme_font_size_override("font_size", 26)
+	random_button.flat = start_button.flat
+	random_button.pressed.connect(_on_random)
+	start_button.get_parent().add_child(random_button)
+	start_button.get_parent().move_child(random_button, start_button.get_index())
+	for i in Heroes.LIST.size():
 		var box: Control = HERO_BOX.new()
 		box.slot = i
-		if i < Heroes.LIST.size():
-			var h: Dictionary = Heroes.LIST[i]
-			box.hero_id = h["id"]
-			box.locked = not Saves.is_hero_unlocked(h["id"])
-			box.portrait_color = h.get("color", Color.GRAY)
-			box.caption = "Level %d" % int(h["unlock_level"]) if box.locked else str(h["name"])
-		else:
-			box.caption = "Coming soon"
+		var h: Dictionary = Heroes.LIST[i]
+		box.hero_id = h["id"]
+		box.locked = not Saves.is_hero_unlocked(h["id"])
+		box.portrait_color = h.get("color", Color.GRAY)
+		box.picture = Heroes.picture(h["id"])
+		box.caption = "Level %d" % int(h["unlock_level"]) if box.locked else str(h["name"])
 		box.picked.connect(_on_box_picked)
 		box.hovered.connect(_show_detail)
 		grid.add_child(box)
@@ -78,16 +84,54 @@ func _build_roster() -> void:
 func _on_box_picked(slot: int) -> void:
 	_show_detail(slot)
 	var box: Control = _boxes[slot]
-	if box.locked:
+	if not _can_pick(box.hero_id):
 		return
+	_pick(box.hero_id)
+
+
+func _pick(hero_id: String) -> void:
 	if GameState.online:
-		Net.pick_hero(box.hero_id)
+		Net.pick_hero(hero_id)
 		return
 	if _active_seat < 0:
 		return
-	_local_picks[_active_seat] = box.hero_id
+	_local_picks[_active_seat] = hero_id
 	_active_seat = _next_unpicked_human(_active_seat)
 	_refresh()
+
+
+# The seat (other than mine) that has `hero_id`, or -1.
+func _taken_by(hero_id: String) -> int:
+	var picks: Array[String] = _picks()
+	for i in picks.size():
+		if i != _my_seat() and picks[i] == hero_id and GameState.player_types[i] != GameState.PlayerType.DISABLED:
+			return i
+	return -1
+
+
+func _free_heroes(unlocked_only: bool) -> Array[String]:
+	var out: Array[String] = []
+	for h in Heroes.LIST:
+		if _taken_by(h["id"]) == -1 and (not unlocked_only or Saves.is_hero_unlocked(h["id"])):
+			out.append(h["id"])
+	return out
+
+
+# Unlocked and free -- or, for a player with no unlocked hero left, any free.
+func _can_pick(hero_id: String) -> bool:
+	if _my_seat() < 0 or _taken_by(hero_id) != -1:
+		return false
+	return Saves.is_hero_unlocked(hero_id) or _free_heroes(true).is_empty()
+
+
+func _on_random() -> void:
+	if _my_seat() < 0:
+		return
+	var pool: Array[String] = _free_heroes(true)
+	if pool.is_empty():
+		pool = _free_heroes(false)
+	if not pool.is_empty():
+		_pick(pool.pick_random())
 
 
 func _picks() -> Array[String]:
@@ -124,8 +168,20 @@ func _refresh() -> void:
 	var picks: Array[String] = _picks()
 	var seat: int = _my_seat()
 	var current: String = picks[seat] if seat >= 0 else ""
+	var fallback: bool = seat >= 0 and _free_heroes(true).is_empty()
 	for box in _boxes:
 		box.selected = box.hero_id != "" and box.hero_id == current
+		var t: int = _taken_by(box.hero_id)
+		box.taken_by = GameState.player_names[t] if t >= 0 else ""
+		box.taken_color = PLAYER_COLORS[t] if t >= 0 else Color.WHITE
+		# No unlocked hero left for this player: every free one is open to them.
+		var was_locked: bool = box.locked
+		box.locked = not Saves.is_hero_unlocked(box.hero_id) and not (fallback and t == -1)
+		if box.locked != was_locked:
+			var h: Dictionary = Heroes.get_hero(box.hero_id)
+			box.caption = "Level %d" % int(h["unlock_level"]) if box.locked else str(h["name"])
+			box.queue_redraw()
+	random_button.disabled = seat < 0
 
 	if GameState.online:
 		prompt_label.text = "Pick your hero." if current == "" else "You're playing as %s." % Heroes.hero_name(current)
@@ -153,7 +209,7 @@ func _refresh() -> void:
 		var who: String = GameState.player_names[i]
 		if t == GameState.PlayerType.COMPUTER:
 			who += " (Computer)"
-		var hero: String = Heroes.hero_name(picks[i]) if picks[i] != "" else "choosing…"
+		var hero: String = Heroes.hero_name(picks[i]) if picks[i] != "" else ("random, at the start" if t == GameState.PlayerType.COMPUTER else "choosing…")
 		var marker: String = "» " if not GameState.online and i == _active_seat else ""
 		row.text = "%s%s — %s" % [marker, who, hero]
 		# Local game: click a human seat to (re)pick for it.
@@ -177,12 +233,8 @@ func _show_detail(slot: int) -> void:
 		detail_text.text = "Each player plays as a hero with special effects for this game. Unlock more heroes by levelling up."
 		return
 	var box: Control = _boxes[slot]
-	if box.hero_id == "":
-		detail_name.text = "Coming soon"
-		detail_text.text = "A new hero will appear here in a future update."
-		return
 	var h: Dictionary = Heroes.get_hero(box.hero_id)
-	detail_name.text = str(h["name"])
+	detail_name.text = "%s  --  %s" % [h["name"], h["subtitle"]] if str(h.get("subtitle", "")) != "" else str(h["name"])
 	if box.locked:
 		detail_text.text = "%s\nLocked -- reach level %d to unlock (you're level %d)." % [h["description"], int(h["unlock_level"]), Saves.get_level()]
 	else:
@@ -198,7 +250,11 @@ func _on_start() -> void:
 		var o: Dictionary = Net.pending_options
 		Net.start_game(bool(o.get("admin", false)), bool(o.get("quick", false)), bool(o.get("blitz", false)))
 		return
-	GameState.player_heroes = _local_picks.duplicate()
+	var picks: Array[String] = _local_picks.duplicate()
+	for i in GameState.MAX_PLAYERS:
+		if GameState.player_types[i] == GameState.PlayerType.COMPUTER:
+			picks[i] = Heroes.default_ai_hero(picks)
+	GameState.player_heroes = picks
 	GameState.hero_mode = true
 	GameState.local_setup_memory = {}
 	get_tree().change_scene_to_file("res://scenes/main.tscn")

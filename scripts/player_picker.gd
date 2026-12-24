@@ -87,7 +87,7 @@ func _do_open(prompt: String, entries: Array, mandatory: bool, sticky: bool, gat
 		var btn := Button.new()
 		btn.custom_minimum_size = Vector2(0, ENTRY_HEIGHT)
 		btn.text = entry["name"]
-		btn.add_theme_color_override("font_color", entry["color"])
+		btn.add_theme_color_override("font_color", entry.get("color", Color(0.95, 0.95, 0.97)))
 		btn.pressed.connect(_on_pick.bind(entry["index"], answered_box))
 		btn.mouse_entered.connect(func() -> void: entry_hovered.emit(entry, true))
 		btn.mouse_exited.connect(func() -> void: entry_hovered.emit(entry, false))
