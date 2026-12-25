@@ -480,7 +480,7 @@ var _next_landmark_id: int = 1
 # Landmark), so _resolve_top_of_stack() leaves it out of the deck; the card
 # returns when the effect ends / the landmark is discarded.
 var _card_stays_in_play: bool = false
-const BURIED_TREASURE_VALUE: int = 100
+const BURIED_TREASURE_VALUE: int = 300
 # The letter on each landmark's board badge (board_space.gd's set_landmarks).
 const LANDMARK_GLYPHS: Dictionary = {
 	"Landmine": "L", "Power Sink": "P", "Outland Settlements": "O",
@@ -2223,7 +2223,7 @@ func _ultimate_block_reason(pid: int) -> String:
 	if not Heroes.has_ultimate(hero) or p.is_bankrupt or (_charges_left(pid) <= 0 and not Heroes.is_repeatable(hero)):
 		return "-"
 	if hero == "wimpy" and p.iou.is_empty():
-		return "Paying You Back is offered when you would pay an opponent."
+		return "I'll Pay You Back is offered when you would pay an opponent."
 	if hero == "columbus" and current_player != pid and _response_window_open and _columbus_claim.is_empty() \
 			and _columbus_target() != -1 and not _casting_spell and not _ultimate_busy and not _resolving_stack:
 		return ""
@@ -2347,7 +2347,7 @@ func _try_ultimate(pid: int) -> void:
 	var choice: int = -1
 	match hero:
 		"watcher":
-			_cf_open("Use your ultimate, Entering Divinity? Draw 3 spells and gain 3 Temporary Attunement to each color. (Once per game.)")
+			_cf_open("Use your ultimate, Divinity? Draw 3 spells and gain 3 Temporary Attunement to each color. (Once per game.)")
 			choice = 0 if await _cf_result() else -1
 		"ivy":
 			var entries: Array = []
@@ -2443,7 +2443,7 @@ func _execute_ultimate(p: Node2D, hero: String, choice: int) -> void:
 					drawn += 1
 			for c in ATTUNABLE_COLORS:
 				p.temp_attunement[c] = int(p.temp_attunement.get(c, 0)) + 3
-			dice_label.text = "%s -- Entering Divinity! Drew %d %s and gained 3 Temporary Attunement to each color." % [who, drawn, "spell" if drawn == 1 else "spells"]
+			dice_label.text = "%s -- Divinity! Drew %d %s and gained 3 Temporary Attunement to each color." % [who, drawn, "spell" if drawn == 1 else "spells"]
 		"ivy":
 			var opp: Node2D = players[choice]
 			var count: int = opp.spell_hand.size()
@@ -2671,15 +2671,15 @@ func _bob_offer_house(player: Node2D, space_index: int) -> void:
 	else:
 		var saved_slot: int = _prompt_slot
 		_prompt_slot = player.player_id
-		_cf_open("Bob the Builder: build a house on %s for $%d (half price)?" % [property_name, cost], space_index)
+		_cf_open("The Builder: build a house on %s for $%d (half price)?" % [property_name, cost], space_index)
 		yes = await _cf_result()
 		_prompt_slot = saved_slot
 	if not yes or player.money < cost or space.owner_id != player.player_id or space.house_count >= 5:
 		return
 	player.money -= cost
 	space.house_count += 1
-	dice_label.text += "\n%s built a house on %s for $%d (Bob the Builder)." % [_player_display_name(player.player_id), property_name, cost]
-	_log("%s built a house on %s for $%d (Bob the Builder)." % [PLAYER_NAMES[player.player_id], property_name, cost])
+	dice_label.text += "\n%s built a house on %s for $%d (The Builder)." % [_player_display_name(player.player_id), property_name, cost]
+	_log("%s built a house on %s for $%d (The Builder)." % [PLAYER_NAMES[player.player_id], property_name, cost])
 	_update_player_panels()
 
 
@@ -2730,26 +2730,29 @@ func _run_repeatable(p: Node2D, hero: String) -> void:
 				return
 			_yusei_summon(p, first, second, take)
 		"legoshi":
-			var entries: Array = []
-			var most: int = mini(10, (p.money - 100) / 50)
-			for n in range(1, most + 1):
-				entries.append({"index": n, "name": "Draw %d -- pay $%d" % [n, 100 + 50 * n]})
-			_pp_open("Black Market: pay $100, then $50 for each spell you draw.", entries)
-			var n: int = await _pp_result()
-			if n > 0:
-				await _legoshi_buy(p, n)
+			_cf_open("Black Market: pay $100 to get in? Then, up to 10 times, you may pay $50 for a spell.")
+			if not await _cf_result() or p.money < 150:
+				return
+			_legoshi_enter(p)
+			for k in range(1, 11):
+				if p.money < 50 or _returning_to_menu:
+					break
+				_cf_open("Black Market (%d of 10): pay $50 for a spell?" % k)
+				if not await _cf_result():
+					break
+				_legoshi_draw_one(p)
 		"milo":
 			var entries: Array = []
 			for i in p.spell_hand.size():
 				entries.append({"index": i, "name": p.spell_hand[i], "icon": load(str(SpellData.SPELLS.get(p.spell_hand[i], {}).get("icon", "")))})
-			_cp_open("Linguist: choose a spell to discard.", entries)
+			_cp_open("Translator: choose a spell to discard.", entries)
 			var k: int = await _cp_result()
 			if k < 0 or k >= p.spell_hand.size():
 				return
 			var colors: Array = []
 			for i in ATTUNABLE_COLORS.size():
 				colors.append({"index": i, "name": ATTUNABLE_COLORS[i].capitalize().replace("_", " ")})
-			_pp_open("Linguist: gain 1 Temporary Attunement of which color?", colors)
+			_pp_open("Translator: gain 1 Temporary Attunement of which color?", colors)
 			var c: int = await _pp_result()
 			if c < 0:
 				return
@@ -2784,6 +2787,23 @@ func _yusei_summon(p: Node2D, first: int, second: int, take: int) -> void:
 	_update_player_panels()
 
 
+func _legoshi_enter(p: Node2D) -> void:
+	_undo_clear()
+	p.money -= 100
+	dice_label.text = "%s -- Black Market! Paid $100 to get in." % _player_display_name(p.player_id)
+	_log("%s paid $100 to enter the Black Market." % PLAYER_NAMES[p.player_id])
+	_update_player_panels()
+
+
+func _legoshi_draw_one(p: Node2D) -> void:
+	p.money -= 50
+	if _draw_spell(p) != "":
+		dice_label.text = "%s -- Black Market: paid $50 for a spell." % _player_display_name(p.player_id)
+		_log("%s paid $50 for a spell (Black Market)." % PLAYER_NAMES[p.player_id])
+	_update_player_panels()
+
+
+# A Computer Legoshi: in, and `n` spells, in one go.
 func _legoshi_buy(p: Node2D, n: int) -> void:
 	var cost: int = 100 + 50 * n
 	if p.money < cost:
@@ -2804,8 +2824,8 @@ func _milo_translate(p: Node2D, hand_index: int, color_name: String) -> void:
 	_spell_remove_at(p, hand_index)
 	_return_spell_to_deck(spell_name)
 	p.temp_attunement[color_name] = int(p.temp_attunement.get(color_name, 0)) + 1
-	dice_label.text = "%s -- Linguist! Discarded %s for +1 %s Temporary Attunement." % [_player_display_name(p.player_id), spell_name, color_name.capitalize().replace("_", " ")]
-	_log("%s discarded %s for +1 %s Attunement (Linguist)." % [PLAYER_NAMES[p.player_id], spell_name, color_name])
+	dice_label.text = "%s -- Translator! Discarded %s for +1 %s Temporary Attunement." % [_player_display_name(p.player_id), spell_name, color_name.capitalize().replace("_", " ")]
+	_log("%s discarded %s for +1 %s Attunement (Translator)." % [PLAYER_NAMES[p.player_id], spell_name, color_name])
 	_update_player_panels()
 
 
@@ -2820,14 +2840,14 @@ func _wimpy_iou(payer: Node2D, amount: int, creditor: Node2D) -> bool:
 	else:
 		var saved_slot: int = _prompt_slot
 		_prompt_slot = payer.player_id
-		_cf_open("Paying You Back: give %s an IOU for $%d instead of paying now?" % [PLAYER_NAMES[creditor.player_id], amount])
+		_cf_open("I'll Pay You Back: give %s an IOU for $%d instead of paying now?" % [PLAYER_NAMES[creditor.player_id], amount])
 		yes = await _cf_result()
 		_prompt_slot = saved_slot
 	if not yes:
 		return false
 	payer.iou = {"to": creditor.player_id, "amount": amount}
 	dice_label.text += "\n%s writes %s an IOU for $%d." % [_player_display_name(payer.player_id), PLAYER_NAMES[creditor.player_id], amount]
-	_log("%s gave %s an IOU for $%d (Paying You Back)." % [PLAYER_NAMES[payer.player_id], PLAYER_NAMES[creditor.player_id], amount])
+	_log("%s gave %s an IOU for $%d (I'll Pay You Back)." % [PLAYER_NAMES[payer.player_id], PLAYER_NAMES[creditor.player_id], amount])
 	_update_player_panels()
 	return true
 
@@ -2928,10 +2948,11 @@ func _frank_waives(player: Node2D, space: Node2D, property_name: String) -> bool
 	return true
 
 
-# Rick Sanchez: +3 Attunement to the one color all his unmortgaged
-# properties share (railroads give Black, as usual; utilities give none).
-func _rick_bonus(player: Node2D, color_name: String) -> int:
-	if not _hero_has(player.player_id, "rick"):
+# Abed Nadir: +3 Attunement to the one color all his unmortgaged properties
+# share -- mortgaged ones are ignored (railroads give Black, as usual;
+# utilities give none).
+func _abed_bonus(player: Node2D, color_name: String) -> int:
+	if not _hero_has(player.player_id, "abed"):
 		return 0
 	var only: String = ""
 	for idx in player.owned_property_indices:
@@ -6839,7 +6860,7 @@ func _color_attunement(player: Node2D, color_name: String) -> int:
 		return 0
 	var attunement: int = _count_unmortgaged_in_group(player.player_id, color_name) + player.temp_attunement.get(color_name, 0)
 	attunement += _natural_magician_bonus(player) + _power_sink_attunement(player, color_name)
-	attunement += _rick_bonus(player, color_name)
+	attunement += _abed_bonus(player, color_name)
 	if color_name == "black":
 		# Railroads provide Black Attunement too, on top of any owned "black"
 		# properties (there are none) or burned/granted Temp Attunement --
@@ -7160,7 +7181,13 @@ func _refresh_symbol_popup() -> void:
 	box.add_child(title)
 	if kind == "hero":
 		var hero: String = _hero_of(i)
-		title.text = "%s -- %s, %s" % [PLAYER_NAMES[i], Heroes.hero_name(hero), Heroes.subtitle(hero)]
+		title.text = "%s -- %s" % [PLAYER_NAMES[i], Heroes.hero_name(hero)]
+		if Heroes.subtitle(hero) != "":
+			var sub := Label.new()
+			sub.text = Heroes.subtitle(hero)
+			sub.add_theme_font_size_override("font_size", 22)
+			sub.add_theme_color_override("font_color", Color(0.62, 0.8, 1.0))
+			box.add_child(sub)
 		var d := Label.new()
 		d.text = str(Heroes.get_hero(hero).get("description", ""))
 		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -7891,6 +7918,14 @@ func _spell_extra_validation(caster: Node2D, spell_name: String, level: int) -> 
 		"Unclaimed Wilderness":
 			if _unowned_property_indices().is_empty():
 				return "There are no unowned properties left."
+		"Power Sink":
+			var any_opp: bool = false
+			for i in board.TOTAL_SPACES:
+				var o: int = board.spaces[i].owner_id
+				if o != -1 and o != caster.player_id and not players[o].is_bankrupt:
+					any_opp = true
+			if not any_opp:
+				return "No opponent owns a property to put Power Sink on."
 		"Bribe the Guards":
 			var any_eligible: bool = false
 			# Level 2 can also target someone already in jail -- it adds to
@@ -10513,13 +10548,16 @@ func _ongoing_where(spell_name: String, target_id: int = -2) -> Array:
 	return out
 
 
-# One pass over Go by `player` (called once per pass): Fragile Goods pays
-# out, then every effect counting this player's rotations ticks down.
+# One pass over Go by `player` (called once per pass): Fragile Goods draws
+# its spells, then every effect counting this player's rotations ticks down.
 func _on_player_passed_go(player: Node2D) -> void:
 	for e in _ongoing_where("Fragile Goods", player.player_id):
-		var amount: int = int(_lvl("Fragile Goods", int(e["level"]), "amount", 0))
-		player.money += amount
-		_log("%s's Fragile Goods pays $%d for passing Go." % [PLAYER_NAMES[player.player_id], amount])
+		var count: int = int(_lvl("Fragile Goods", int(e["level"]), "count", 0))
+		var drawn: int = 0
+		for _k in count:
+			if _draw_spell(player) != "":
+				drawn += 1
+		_log("%s's Fragile Goods draws %d spell card%s for passing Go." % [PLAYER_NAMES[player.player_id], drawn, "" if drawn == 1 else "s"])
 	for e in _ongoing.duplicate():
 		if int(e["rotation_player"]) == player.player_id and int(e["rotations"]) > 0:
 			e["rotations"] = int(e["rotations"]) - 1
@@ -10658,8 +10696,9 @@ func _landmark_chip_suffix(lm: Dictionary) -> String:
 	var text: String = " on %s" % _property_name(space_index)
 	if lm["spell"] == "Power Sink":
 		var color_name: String = _attunement_color_of_space(space_index)
+		var plus: int = int(_lvl("Power Sink", int(lm["level"]), "amount", 0))
 		if color_name != "":
-			text += " (+%d %s)" % [int(_lvl("Power Sink", int(lm["level"]), "amount", 0)), color_name.capitalize().replace("_", " ")]
+			text += " (owner -%d %s%s)" % [int(_lvl("Power Sink", int(lm["level"]), "penalty", 0)), color_name.capitalize().replace("_", " "), (", you +%d" % plus) if plus > 0 else ""]
 	if lm["data"].has("destination"):
 		text += " -> %s" % _property_name(int(lm["data"]["destination"]))
 	if int(lm["triggers"]) > 0:
@@ -10920,7 +10959,8 @@ func _process_landing_landmarks(player: Node2D) -> bool:
 					_remove_landmark(lm, "%s stepped on it" % PLAYER_NAMES[player.player_id])
 					await _charge_spell_payment(player, amount, players[owner_id], "Landmine: %s pays %s $%d." % [PLAYER_NAMES[player.player_id], PLAYER_NAMES[owner_id], amount], "Landmine: %s owes %s $%d." % [PLAYER_NAMES[player.player_id], PLAYER_NAMES[owner_id], amount], true)
 			"Power Sink":
-				if is_opponent:
+				# Only "that opponent" -- the one it was played against.
+				if is_opponent and int(lm["data"].get("victim", board.spaces[int(lm["space"])].owner_id)) == player.player_id:
 					_remove_landmark(lm, "%s landed on it" % PLAYER_NAMES[player.player_id])
 			"Contested Battlefield":
 				if is_opponent:
@@ -10939,9 +10979,9 @@ func _process_landing_landmarks(player: Node2D) -> bool:
 	return false
 
 
-# Power Sink's Attunement change for `player` in `color_name`: +N for each
-# of their own Power Sinks on a property of that color, -1 for each
-# opponent's Power Sink on an unmortgaged property of that color they own.
+# Power Sink's Attunement change for `player` in `color_name`: -3 for each
+# opponent's Power Sink on a property of that color they own, and (Level 2)
+# +3 for each of their own Power Sinks on a property of that color.
 func _power_sink_attunement(player: Node2D, color_name: String) -> int:
 	var delta: int = 0
 	for lm in _landmarks:
@@ -10953,8 +10993,8 @@ func _power_sink_attunement(player: Node2D, color_name: String) -> int:
 		var space: Node2D = board.spaces[space_index]
 		if int(lm["owner"]) == player.player_id:
 			delta += int(_lvl("Power Sink", int(lm["level"]), "amount", 0))
-		elif space.owner_id == player.player_id and not space.is_mortgaged:
-			delta -= 1
+		elif space.owner_id == player.player_id:
+			delta -= int(_lvl("Power Sink", int(lm["level"]), "penalty", 0))
 	return delta
 
 
@@ -11461,10 +11501,18 @@ func _resolve_opponent_ongoing(caster: Node2D, spell_name: String, level: int, t
 # Expansion: Landmarks (D)
 # ============================================================================
 
-# Landmine / Power Sink / Toll Road / Ensnaring Roots: placed on any
-# property space. (Outland Settlements has its own step below.)
+# Landmine / Toll Road / Ensnaring Roots: placed on any property space.
+# Power Sink: only on a property an opponent owns. (Outland Settlements has
+# its own step below.)
 func _prepare_simple_landmark(caster: Node2D, spell_name: String, level: int) -> Callable:
-	var space_index: int = await _pick_property_space(caster, "%s: choose a property to place it on." % spell_name, func(_i: int) -> bool: return true)
+	var filter: Callable = func(_i: int) -> bool: return true
+	var prompt: String = "%s: choose a property to place it on." % spell_name
+	if spell_name == "Power Sink":
+		filter = func(i: int) -> bool:
+			var o: int = board.spaces[i].owner_id
+			return o != -1 and o != caster.player_id and not players[o].is_bankrupt
+		prompt = "Power Sink: choose a property an opponent owns."
+	var space_index: int = await _pick_property_space(caster, prompt, filter)
 	if space_index == -1:
 		return Callable()
 	_spell_target_property(space_index)
@@ -11473,7 +11521,10 @@ func _prepare_simple_landmark(caster: Node2D, spell_name: String, level: int) ->
 
 func _resolve_simple_landmark(caster: Node2D, spell_name: String, level: int, space_index: int) -> void:
 	_log("%s places %s (Level %d) on %s." % [PLAYER_NAMES[caster.player_id], spell_name, level, _property_name(space_index)])
-	_add_landmark(spell_name, level, caster.player_id, space_index)
+	var data: Dictionary = {}
+	if spell_name == "Power Sink":
+		data["victim"] = board.spaces[space_index].owner_id
+	_add_landmark(spell_name, level, caster.player_id, space_index, data)
 
 
 # Outland Settlements: only on a color-set property the caster owns -- on
@@ -11554,10 +11605,14 @@ func _prepare_treasure_map(caster: Node2D, level: int) -> Callable:
 
 
 # Treasure Map itself is an ordinary spell (back to the deck as usual); the
-# Buried Treasures are tokens on random, distinct properties where possible.
+# Buried Treasures are tokens on random, distinct spaces -- any space but
+# Go To Jail (landing there leaves straight for Jail).
 func _resolve_treasure_map(caster: Node2D, level: int) -> void:
 	var count: int = int(_lvl("Treasure Map", level, "count", 0))
-	var pool: Array[int] = _property_space_indices()
+	var pool: Array[int] = []
+	for i in board.TOTAL_SPACES:
+		if board.get_space_info(i).get("type", "") != "go_to_jail":
+			pool.append(i)
 	pool.shuffle()
 	var names: Array[String] = []
 	for k in count:
@@ -12460,9 +12515,7 @@ func _on_landmark_badge_clicked(index: int, spell: String) -> void:
 			or _picking_promised_land_property or _admin_picking_property or _trading:
 		_on_space_clicked(index)
 		return
-	if spell == "Buried Treasure":
-		spell = "Treasure Map"  # a token: zoom the card that makes it
-	_on_log_meta_clicked("spell:" + spell.uri_encode())
+	_on_log_meta_clicked("spell:" + spell.uri_encode())   # (Buried Treasure: its token card)
 
 
 func _on_pick_banner_cancel() -> void:

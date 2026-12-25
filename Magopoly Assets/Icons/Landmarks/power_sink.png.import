@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bcby4vf63s580"
-path="res://.godot/imported/D 2 1 Power Sink.png-15d53f188b5d7a07cced37e5b8aebd14.ctex"
+uid="uid://fi713q5y2w4u"
+path="res://.godot/imported/power_sink.png-d4e3827c958519057a3ab7681ee2c7ff.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://Magopoly Assets/Magopoly Expansions/D 2 1 Power Sink.png"
-dest_files=["res://.godot/imported/D 2 1 Power Sink.png-15d53f188b5d7a07cced37e5b8aebd14.ctex"]
+source_file="res://Magopoly Assets/Icons/Landmarks/power_sink.png"
+dest_files=["res://.godot/imported/power_sink.png-d4e3827c958519057a3ab7681ee2c7ff.ctex"]
 
 [params]
 

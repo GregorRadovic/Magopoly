@@ -31,6 +31,7 @@ func _ready() -> void:
 	await _t_batch6()
 	await _t_batch7()
 	await _t_select()
+	await _t_ai()
 	_configure_game_state()
 	_restore_autosave(backup)
 	print("%d passed, %d failed." % [_passes, _fails])
@@ -334,7 +335,7 @@ func _t_batch5() -> void:
 
 
 func _t_batch6() -> void:
-	var m: Node = await _clean(["frank", "rick", "smaug", "tigger"])
+	var m: Node = await _clean(["frank", "abed", "smaug", "tigger"])
 	_give(m, 1, 6)
 	_give(m, 1, 8, 2)
 	await roll(m, 0, 1, 2, 3)   # -> 6, no houses
@@ -342,11 +343,20 @@ func _t_batch6() -> void:
 	await roll(m, 0, 1, 1, 6)   # doubles -> 8, 2 houses
 	check("Frank: rent as usual with houses", m.players[0].money < 1500)
 
-	check("Rick: one color -> +3 to it", m._color_attunement(m.players[1], "sky_blue") == 2 + 3)
+	check("Abed: one color -> +3 to it", m._color_attunement(m.players[1], "sky_blue") == 2 + 3)
 	_give(m, 1, 5)
-	check("Rick: a second color -> no bonus", m._color_attunement(m.players[1], "sky_blue") == 2)
+	check("Abed: a second color -> no bonus", m._color_attunement(m.players[1], "sky_blue") == 2)
 	m.board.spaces[5].is_mortgaged = true
-	check("Rick: mortgaged ones don't count", m._color_attunement(m.players[1], "sky_blue") == 2 + 3)
+	check("Abed: mortgaged ones don't count", m._color_attunement(m.players[1], "sky_blue") == 2 + 3)
+	for idx in [5, 6, 8]:
+		m.board.spaces[idx].owner_id = -1
+		m.board.spaces[idx].is_mortgaged = false
+	m.players[1].owned_property_indices.clear()
+	_give(m, 1, 1)
+	_give(m, 1, 11)
+	check("Abed: a brown and a pink -> no bonus", m._color_attunement(m.players[1], "brown") == 1)
+	m.board.spaces[11].is_mortgaged = true
+	check("Abed: mortgage the pink -> +3 Brown", m._color_attunement(m.players[1], "brown") == 1 + 3)
 
 	m.free_parking_amount = 500
 	m.players[3].money = 1500
@@ -425,6 +435,15 @@ func _t_select() -> void:
 	check("hero screen: Player 2 can't take Player 1's hero", not hs._can_pick(first) and hs._boxes[Heroes.LIST.find(Heroes.get_hero(first))].taken_by != "")
 	hs._on_random()
 	check("hero screen: Random gives Player 2 a different hero", hs._local_picks[1] != "" and hs._local_picks[1] != first)
+	var second: String = hs._local_picks[1]
+	var other: String = ""
+	for h in Heroes.LIST:
+		if hs._can_pick(h["id"]) and h["id"] != second:
+			other = h["id"]
+			break
+	hs._pick(other)
+	check("hero screen: once everyone has picked, clicking another hero changes the pick", hs._local_picks[1] == other and hs._local_picks[0] == first)
+	check("hero screen: Random sits in the grid after the last hero", hs.random_button.get_parent().get_parent() == hs.grid)
 	var ai: String = Heroes.default_ai_hero(hs._local_picks)
 	check("the Computer gets a hero nobody has", ai != "" and not ai in hs._local_picks)
 	var all_but_one: Array = []
@@ -434,3 +453,78 @@ func _t_select() -> void:
 	check("the Computer gets the last free hero", Heroes.default_ai_hero(all_but_one) == left)
 	hs.queue_free()
 	await get_tree().process_frame
+
+
+# Computer players use their heroes' abilities when it's worth it.
+func _t_ai() -> void:
+	var m: Node = await _clean(["watcher", "ivy", "navigator", "legoshi"])
+	for p in m.players:
+		p.is_ai = true
+	m._spell_deck.assign(["Smite", "Smite", "Smite", "Smite", "Smite", "Smite", "Smite"])
+	await m._ai_use_ultimate(m.players[0], "pre_roll")
+	check("AI Watcher: uses it before rolling with a small hand", m.players[0].spell_hand.size() == 3 and m._ultimate_state(0) == "used")
+	m.current_player = 1
+	m.players[0].spell_hand.clear()
+	m.players[3].spell_hand.assign(["Smite", "Haggling", "Migraine"])
+	await m._ai_use_ultimate(m.players[1], "pre_roll")
+	check("AI Ivy: takes a 3-card hand", m.players[1].spell_hand.size() == 3 and m.players[3].spell_hand.is_empty())
+	m.current_player = 2
+	_give(m, 2, 37)
+	m.players[2].current_space = 30
+	await m._ai_use_ultimate(m.players[2], "pre_roll")
+	check("AI Edric: moves to the property that finishes a set (Boardwalk)", m.players[2].current_space == 39 and m._awaiting_end_turn)
+	m._awaiting_end_turn = false
+	m.current_player = 3
+	m.players[3].money = 1500
+	await m._ai_use_ultimate(m.players[3], "pre_roll")
+	check("AI Legoshi: buys 2 spells when rich and short of spells", m.players[3].spell_hand.size() == 2 and m.players[3].money == 1300)
+	await _free_main(m)
+
+	m = await _clean(["strange", "oppenheimer", "felicie", "columbus", "phantom", "wimpy"])
+	for p in m.players:
+		p.is_ai = true
+	m.current_player = 5
+	m._response_window_open = true
+	m._spell_stack.append({"id": 50, "caster_id": 5, "spell_name": "Smite", "level": 1, "display_name": "Smite (Level 1)",
+		"resolve": Callable(), "target_marks": [{"kind": "player", "id": 0}], "target_text": "", "caster_was_paused": false})
+	await m._ai_use_ultimate(m.players[0], "react")
+	check("AI Strange: counters a spell aimed at him", m._spell_stack.is_empty() and m._charges_left(0) == 1)
+	m._spell_stack.append({"id": 51, "caster_id": 4, "spell_name": "Smite", "level": 1, "display_name": "Smite (Level 1)",
+		"resolve": Callable(), "target_marks": [{"kind": "player", "id": 1}], "target_text": "", "caster_was_paused": false})
+	await m._ai_use_ultimate(m.players[1], "react")
+	check("AI Oppenheimer: charges the player targeting him", m.players[1].money == 1900 and m.players[4].money == 1100)
+	m._spell_stack.clear()
+	m._response_window_open = false
+
+	m.current_player = 2
+	_give(m, 5, 9, 3)
+	m.players[2].current_space = 3
+	m._die1 = 3
+	m._die2 = 3
+	m._current_roll = 6
+	m._roll_in_flight = true
+	m._response_window_open = true
+	await m._ai_use_ultimate(m.players[2], "react")
+	check("AI Felicie: dodges $300 rent with +1 or -1", m._current_roll != 6 and m._charges_left(2) == 1)
+	m._roll_in_flight = false
+	m._response_window_open = false
+
+	m.current_player = 0
+	m.players[0].current_space = 35
+	m._current_roll = 4
+	m._roll_in_flight = true
+	m._response_window_open = true
+	await m._ai_use_ultimate(m.players[3], "react")
+	check("AI Colombus: claims Boardwalk as an opponent heads for it", m._columbus_claim.get("space", -1) == 39)
+	m._columbus_refund()
+	m._roll_in_flight = false
+	m._response_window_open = false
+
+	m.players[5].iou = {}
+	await m._charge_spell_payment(m.players[5], 300, m.players[0], "paid", "owes", true)
+	check("AI Wimpy: writes an IOU for a big payment", m.players[5].iou.get("amount", 0) == 300)
+	m.current_player = 5
+	m.players[5].money = 1500
+	await m._ai_use_ultimate(m.players[5], "pre_roll")
+	check("AI Wimpy: pays it back when he can spare it", m.players[5].iou.is_empty() and m.players[5].money == 1200)
+	await _free_main(m)

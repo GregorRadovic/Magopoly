@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><defs><clipPath id="r"><rect width="256" height="256" rx="34"/></clipPath><radialGradient id="bg" cx="50%" cy="40%" r="70%"><stop offset="0" stop-color="#3a3a46"/><stop offset="1" stop-color="#16161c"/></radialGradient></defs>
+<rect x="0" y="0" width="256" height="256" rx="34" fill="url(#bg)"/>
+<path clip-path="url(#r)" d="M0 196 Q128 164 256 196 L256 256 L0 256Z" fill="#a8783e"/>
+<g stroke="#1a1a1a" stroke-width="6" stroke-linejoin="round">
+<rect x="58" y="120" width="140" height="82" rx="6" fill="#8a4f22"/>
+<path d="M58 124 C58 76 198 76 198 124Z" fill="#a35f2a"/>
+<rect x="58" y="116" width="140" height="14" fill="#d9a63a"/>
+<rect x="116" y="122" width="24" height="30" rx="3" fill="#f2c230"/>
+<rect x="88" y="90" width="12" height="112" fill="#d9a63a"/><rect x="156" y="90" width="12" height="112" fill="#d9a63a"/>
+</g>
+<path d="M196 30 L230 64 M230 30 L196 64" stroke="#e8382e" stroke-width="12" stroke-linecap="round"/>
+</svg>

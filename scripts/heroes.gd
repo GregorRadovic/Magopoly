@@ -116,7 +116,7 @@ const LIST: Array[Dictionary] = [
 	{
 		"id": "conductor",
 		"name": "The Conductor",
-		"subtitle": "of the Polar Express",
+		"subtitle": "Conducting the Polar Express",
 		"unlock_level": 9,
 		"description": "Start with a random railroad and 2 copies of The Cult of Terminus.",
 		"picture": "res://Magopoly Assets/Heroes/conductor.png",
@@ -127,7 +127,7 @@ const LIST: Array[Dictionary] = [
 	{
 		"id": "watcher",
 		"name": "Watcher",
-		"subtitle": "Entering Divinity",
+		"subtitle": "Divinity",
 		"unlock_level": 11,
 		"description": "Ultimate (once per game, on your turn): draw 3 spells and gain 3 Temporary Attunement to each color.",
 		"picture": "res://Magopoly Assets/Heroes/watcher.png",
@@ -178,7 +178,7 @@ const LIST: Array[Dictionary] = [
 	{
 		"id": "bob",
 		"name": "Bob",
-		"subtitle": "the Builder",
+		"subtitle": "The Builder",
 		"unlock_level": 17,
 		"description": "When you buy a property, you may immediately buy a house on it for half the normal price.",
 		"picture": "res://Magopoly Assets/Heroes/bob.png",
@@ -256,13 +256,13 @@ const LIST: Array[Dictionary] = [
 		"effects": {"static": true},
 	},
 	{
-		"id": "rick",
-		"name": "Rick Sanchez",
+		"id": "abed",
+		"name": "Abed Nadir",
 		"subtitle": "Hyperfocused",
 		"unlock_level": 27,
-		"description": "As long as every unmortgaged property you own is of a single color, you have +3 Attunement to that color.",
-		"picture": "res://Magopoly Assets/Heroes/rick.png",
-		"color": Color(0.55, 0.75, 0.85),
+		"description": "As long as all your unmortgaged properties are of a single color, you have +3 Attunement to that color. (Mortgaged properties don't count against it.)",
+		"picture": "res://Magopoly Assets/Heroes/abed.png",
+		"color": Color(0.55, 0.6, 0.65),
 		"effects": {"static": true},
 	},
 	{
@@ -288,7 +288,7 @@ const LIST: Array[Dictionary] = [
 	{
 		"id": "wimpy",
 		"name": "J. Wellington Wimpy",
-		"subtitle": "Paying You Back",
+		"subtitle": "I'll Pay You Back",
 		"unlock_level": 30,
 		"description": "When you would pay an opponent, you may create an IOU instead: it keeps track of what you owe that player. Pay it back any time (click your portrait) to remove it. While you have an IOU, you can't use this ability.",
 		"picture": "res://Magopoly Assets/Heroes/wimpy.png",
@@ -310,7 +310,7 @@ const LIST: Array[Dictionary] = [
 		"name": "Legoshi",
 		"subtitle": "Black Market Visitor",
 		"unlock_level": 32,
-		"description": "On your turn: pay $100, then $50 for each spell you draw, as many as you like (max 10).",
+		"description": "On your turn: pay $100 to enter the Black Market. Then, up to 10 times, pay $50 to draw a spell -- or stop.",
 		"picture": "res://Magopoly Assets/Heroes/legoshi.png",
 		"color": Color(0.45, 0.55, 0.55),
 		"effects": {"ultimate": true, "repeatable": true},
@@ -318,7 +318,7 @@ const LIST: Array[Dictionary] = [
 	{
 		"id": "milo",
 		"name": "Milo Thatch",
-		"subtitle": "Linguist",
+		"subtitle": "Translator",
 		"unlock_level": 33,
 		"description": "Discard a spell: gain 1 Temporary Attunement of any color. (On your turn, or in a response window.)",
 		"picture": "res://Magopoly Assets/Heroes/milo.png",

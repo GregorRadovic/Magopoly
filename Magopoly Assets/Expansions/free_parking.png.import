@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://tustc61q2fx3"
-path="res://.godot/imported/D 5 1 Contested Battlefield.png-de666b5e87df3213efb778bae9329ce3.ctex"
+uid="uid://jypwcq4ylckr"
+path="res://.godot/imported/free_parking.png-66e9d806fdc8447c513a2f3d61b63937.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://Magopoly Assets/Magopoly Expansions/D 5 1 Contested Battlefield.png"
-dest_files=["res://.godot/imported/D 5 1 Contested Battlefield.png-de666b5e87df3213efb778bae9329ce3.ctex"]
+source_file="res://Magopoly Assets/Expansions/free_parking.png"
+dest_files=["res://.godot/imported/free_parking.png-66e9d806fdc8447c513a2f3d61b63937.ctex"]
 
 [params]
 

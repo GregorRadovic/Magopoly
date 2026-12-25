@@ -32,12 +32,21 @@ const MUTED: Color = Color(0.65, 0.7, 0.8)
 
 var _boxes: Array = []
 var random_button: Button
+# The hero's title, on its own line above the description.
+var _detail_subtitle: Label
 # Local game only: seat -> hero id, and the seat currently choosing.
 var _local_picks: Array[String] = ["", "", "", "", "", "", "", ""]
 var _active_seat: int = -1
 
 
 func _ready() -> void:
+	_detail_subtitle = Label.new()
+	_detail_subtitle.name = "SubtitleLabel"
+	_detail_subtitle.add_theme_font_size_override("font_size", 25)
+	_detail_subtitle.add_theme_color_override("font_color", Color(0.62, 0.8, 1.0))
+	_detail_subtitle.visible = false
+	detail_text.get_parent().add_child(_detail_subtitle)
+	detail_text.get_parent().move_child(_detail_subtitle, detail_text.get_index())
 	_build_roster()
 	back_button.pressed.connect(_on_back)
 	start_button.pressed.connect(_on_start)
@@ -56,14 +65,6 @@ func _ready() -> void:
 
 
 func _build_roster() -> void:
-	random_button = Button.new()
-	random_button.name = "RandomButton"
-	random_button.text = "Random"
-	random_button.add_theme_font_size_override("font_size", 26)
-	random_button.flat = start_button.flat
-	random_button.pressed.connect(_on_random)
-	start_button.get_parent().add_child(random_button)
-	start_button.get_parent().move_child(random_button, start_button.get_index())
 	for i in Heroes.LIST.size():
 		var box: Control = HERO_BOX.new()
 		box.slot = i
@@ -77,6 +78,41 @@ func _build_roster() -> void:
 		box.hovered.connect(_show_detail)
 		grid.add_child(box)
 		_boxes.append(box)
+	# Random fills the rest of the last row: one tile-sized slot holds a
+	# button as wide as all the empty slots left, and the others are blank.
+	var free_slots: int = grid.columns - Heroes.LIST.size() % grid.columns
+	if free_slots == grid.columns:
+		free_slots = 1
+	var sep: float = float(grid.get_theme_constant("h_separation"))
+	var holder := Control.new()
+	holder.name = "RandomSlot"
+	holder.custom_minimum_size = HERO_BOX.BOX_SIZE
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	grid.add_child(holder)
+	random_button = Button.new()
+	random_button.name = "RandomButton"
+	random_button.text = "Random"
+	random_button.add_theme_font_size_override("font_size", 30)
+	random_button.size = Vector2(HERO_BOX.BOX_SIZE.x * free_slots + sep * (free_slots - 1), HERO_BOX.BOX_SIZE.y)
+	random_button.pressed.connect(_on_random)
+	# Styled like a hero tile, so it reads as part of the grid.
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.16, 0.16, 0.19) if state != "pressed" else Color(0.22, 0.2, 0.14)
+		sb.border_color = Color(0.996, 0.85, 0.35) if state in ["hover", "pressed"] else Color(0.3, 0.3, 0.36)
+		sb.set_border_width_all(3 if state in ["hover", "pressed"] else 2)
+		sb.set_corner_radius_all(4)
+		if state == "focus":
+			sb.draw_center = false
+			sb.border_color = Color(0, 0, 0, 0)
+		random_button.add_theme_stylebox_override(state, sb)
+	random_button.text = "?  Random"
+	holder.add_child(random_button)
+	for _k in free_slots - 1:
+		var blank := Control.new()
+		blank.custom_minimum_size = HERO_BOX.BOX_SIZE
+		blank.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		grid.add_child(blank)
 
 
 # --- picking -------------------------------------------------------------
@@ -96,7 +132,11 @@ func _pick(hero_id: String) -> void:
 	if _active_seat < 0:
 		return
 	_local_picks[_active_seat] = hero_id
-	_active_seat = _next_unpicked_human(_active_seat)
+	# On to the next player still choosing -- or, when everyone has, stay on
+	# this one so another click changes their pick.
+	var nxt: int = _next_unpicked_human(_active_seat)
+	if nxt != -1:
+		_active_seat = nxt
 	_refresh()
 
 
@@ -230,11 +270,14 @@ func _refresh() -> void:
 func _show_detail(slot: int) -> void:
 	if slot < 0 or slot >= _boxes.size():
 		detail_name.text = "Heroes"
+		_detail_subtitle.visible = false
 		detail_text.text = "Each player plays as a hero with special effects for this game. Unlock more heroes by levelling up."
 		return
 	var box: Control = _boxes[slot]
 	var h: Dictionary = Heroes.get_hero(box.hero_id)
-	detail_name.text = "%s  --  %s" % [h["name"], h["subtitle"]] if str(h.get("subtitle", "")) != "" else str(h["name"])
+	detail_name.text = str(h["name"])
+	_detail_subtitle.text = str(h.get("subtitle", ""))
+	_detail_subtitle.visible = _detail_subtitle.text != ""
 	if box.locked:
 		detail_text.text = "%s\nLocked -- reach level %d to unlock (you're level %d)." % [h["description"], int(h["unlock_level"]), Saves.get_level()]
 	else:

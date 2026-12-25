@@ -444,14 +444,14 @@ const SPELLS: Dictionary = {
 			3: {"description": "Instead of stopping where you'd land, teleport to Free Parking (passing nothing on the way). Play this only if you would land on a property owned by an opponent.", "timings": ["roll_response"], "requires_current_player": true},
 		},
 	},
-	# "Before Roll" on the type line: your own turn, before rolling.
+	# Slow.
 	"Unclaimed Wilderness": {
 		"color": "green",
 		"icon": "res://Magopoly Assets/Magopoly Expansions/AB A 7 Unclaimed Wilderness.png",
 		"levels": {
-			1: {"description": "Reveal 1 random unowned property. You may buy it; the money goes to Free Parking.", "count": 1, "requires_current_player": true},
-			2: {"description": "Reveal 2 random unowned properties. You may buy any of them; the money goes to Free Parking.", "count": 2, "requires_current_player": true},
-			3: {"description": "Reveal 3 random unowned properties. You may buy any of them; the money goes to Free Parking.", "count": 3, "requires_current_player": true},
+			1: {"description": "Reveal 1 random unowned property. You may buy any properties revealed this way. All money spent this way goes to Free Parking.", "count": 1, "requires_current_player": true},
+			2: {"description": "Reveal 2 random unowned properties. You may buy any properties revealed this way. All money spent this way goes to Free Parking.", "count": 2, "requires_current_player": true},
+			3: {"description": "Reveal 3 random unowned properties. You may buy any properties revealed this way. All money spent this way goes to Free Parking.", "count": 3, "requires_current_player": true},
 		},
 	},
 	# Slow.
@@ -660,9 +660,9 @@ const SPELLS: Dictionary = {
 		"icon": "res://Magopoly Assets/Magopoly Expansions/C 4 1 Fragile Goods.png",
 		"kind": "ongoing",
 		"levels": {
-			1: {"description": "Whenever you pass Go, gain $100. Discard this when you lose money for any reason.", "amount": 100, "timings": ["turn", "roll_response", "spell_response"]},
-			2: {"description": "Whenever you pass Go, gain $150. Discard this when you lose money for any reason.", "amount": 150, "timings": ["turn", "roll_response", "spell_response"]},
-			3: {"description": "Whenever you pass Go, gain $200. Discard this when you lose money for any reason.", "amount": 200, "timings": ["turn", "roll_response", "spell_response"]},
+			1: {"description": "Whenever you pass Go, draw 1 spell card. Discard this when you lose money for any reason (including buying properties/houses or trading).", "count": 1, "timings": ["turn", "roll_response", "spell_response"]},
+			2: {"description": "Whenever you pass Go, draw 2 spell cards. Discard this when you lose money for any reason (including buying properties/houses or trading).", "count": 2, "timings": ["turn", "roll_response", "spell_response"]},
+			3: {"description": "Whenever you pass Go, draw 3 spell cards. Discard this when you lose money for any reason (including buying properties/houses or trading).", "count": 3, "timings": ["turn", "roll_response", "spell_response"]},
 		},
 	},
 	"Burn Bright": {
@@ -714,22 +714,24 @@ const SPELLS: Dictionary = {
 	# stays there (out of the deck) until discarded. Buried Treasure, which
 	# Treasure Map creates, is a token rather than a card -- see main.gd.
 	"Landmine": {
-		"color": "brown",
-		"icon": "res://Magopoly Assets/Magopoly Expansions/D 1 1 Landmine.png",
+		"color": "red",
+		"icon": "res://Magopoly Assets/Magopoly Expansions/D 5 1 Landmine.png",
 		"kind": "landmark",
 		"levels": {
 			1: {"description": "When an opponent lands on this property, discard this card and they pay you $200.", "amount": 200},
 			2: {"description": "When an opponent lands on this property, discard this card and they pay you $400.", "amount": 400},
+			3: {"description": "When an opponent lands on this property, discard this card and they pay you $600.", "amount": 600},
 		},
 	},
+	# Played on an opponent's property; "that opponent" (the owner when it's
+	# played, data "victim") landing there discards it.
 	"Power Sink": {
-		"color": "sky_blue",
-		"icon": "res://Magopoly Assets/Magopoly Expansions/D 2 1 Power Sink.png",
+		"color": "brown",
+		"icon": "res://Magopoly Assets/Magopoly Expansions/D 1 1 Power Sink.png",
 		"kind": "landmark",
 		"levels": {
-			1: {"description": "If this property is owned by an opponent, it provides no Attunement for them. You have +1 Attunement to this property's color. When an opponent lands on this property, discard this card.", "amount": 1},
-			2: {"description": "If this property is owned by an opponent, it provides no Attunement for them. You have +2 Attunement to this property's color. When an opponent lands on this property, discard this card.", "amount": 2},
-			3: {"description": "If this property is owned by an opponent, it provides no Attunement for them. You have +3 Attunement to this property's color. When an opponent lands on this property, discard this card.", "amount": 3},
+			1: {"description": "Play on a property owned by an opponent. When that opponent lands on this property, discard this card. This property's owner has -3 Attunement to this property's color.", "penalty": 3, "amount": 0},
+			2: {"description": "Play on a property owned by an opponent. When that opponent lands on this property, discard this card. This property's owner has -3 Attunement to this property's color. You have +3 Attunement to this property's color.", "penalty": 3, "amount": 3},
 		},
 	},
 	"Outland Settlements": {
@@ -746,14 +748,14 @@ const SPELLS: Dictionary = {
 		"color": "orange",
 		"icon": "res://Magopoly Assets/Cards/D 4 1 Treasure Map.png",
 		"levels": {
-			1: {"description": "Create 3 Buried Treasure landmarks on random properties. (When you land on one, discard it and gain $100.)", "count": 3},
-			2: {"description": "Create 6 Buried Treasure landmarks on random properties. (When you land on one, discard it and gain $100.)", "count": 6},
-			3: {"description": "Create 10 Buried Treasure landmarks on random properties. (When you land on one, discard it and gain $100.)", "count": 10},
+			1: {"description": "Create 1 Buried Treasure landmark on a random space. (When you land on it, discard it and gain $300.)", "count": 1},
+			2: {"description": "Create 2 Buried Treasure landmarks on random spaces. (When you land on one, discard it and gain $300.)", "count": 2},
+			3: {"description": "Create 3 Buried Treasure landmarks on random spaces. (When you land on one, discard it and gain $300.)", "count": 3},
 		},
 	},
 	"Contested Battlefield": {
-		"color": "red",
-		"icon": "res://Magopoly Assets/Magopoly Expansions/D 5 1 Contested Battlefield.png",
+		"color": "sky_blue",
+		"icon": "res://Magopoly Assets/Magopoly Expansions/D 2 1 Contested Battlefield.png",
 		"kind": "landmark",
 		"levels": {
 			1: {"description": "Play this on a property without houses owned by an opponent. When played, gain that property. When this card is discarded, return it to its original owner. Discard this card after opponents land on this property 1 time.", "triggers": 1},
@@ -766,9 +768,9 @@ const SPELLS: Dictionary = {
 		"icon": "res://Magopoly Assets/Magopoly Expansions/D 6 1 Toll Road.png",
 		"kind": "landmark",
 		"levels": {
-			1: {"description": "When an opponent passes this space, they pay you $20. Triggers 10 times.", "amount": 20, "triggers": 10},
-			2: {"description": "When an opponent passes this space, they pay you $20. Triggers 20 times.", "amount": 20, "triggers": 20},
-			3: {"description": "When an opponent passes this space, they pay you $20. Triggers 30 times.", "amount": 20, "triggers": 30},
+			1: {"description": "When an opponent passes this property, they pay you $20. Triggers 10 times.", "amount": 20, "triggers": 10},
+			2: {"description": "When an opponent passes this property, they pay you $20. Triggers 20 times.", "amount": 20, "triggers": 20},
+			3: {"description": "When an opponent passes this property, they pay you $20. Triggers 30 times.", "amount": 20, "triggers": 30},
 		},
 	},
 	"Ensnaring Roots": {
@@ -776,9 +778,9 @@ const SPELLS: Dictionary = {
 		"icon": "res://Magopoly Assets/Cards/D 7 1 Ensnaring Roots.png",
 		"kind": "landmark",
 		"levels": {
-			1: {"description": "When an opponent passes this location, discard this and subtract their remaining movement by 2 (to a minimum of 0).", "roll_penalty": 2},
-			2: {"description": "When an opponent passes this location, discard this and subtract their remaining movement by 4 (to a minimum of 0).", "roll_penalty": 4},
-			3: {"description": "When an opponent passes this location, discard this and subtract their remaining movement by 6 (to a minimum of 0).", "roll_penalty": 6},
+			1: {"description": "When an opponent passes this property, discard this and subtract their remaining movement by 2 (to a minimum of 0).", "roll_penalty": 2},
+			2: {"description": "When an opponent passes this property, discard this and subtract their remaining movement by 4 (to a minimum of 0).", "roll_penalty": 4},
+			3: {"description": "When an opponent passes this property, discard this and subtract their remaining movement by 6 (to a minimum of 0).", "roll_penalty": 6},
 		},
 	},
 	"Stabilized Portal": {

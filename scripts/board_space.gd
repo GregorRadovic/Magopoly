@@ -168,13 +168,16 @@ const HOUSE_TEXTURE: Texture2D = preload("res://Magopoly Assets/House Icon.png")
 var piece_layer: Control = null
 var _house_icons: Array[TextureRect] = []
 
-# Landmarks: a small copy of each landmark's card -- about a quarter of the
-# tile's length and width -- framed in its owner's colour, in the tile's
+# Landmarks: a small square icon per landmark (LANDMARK_ICON_DIR), about a
+# third of the tile's width, framed in its owner's colour, in the tile's
 # bottom corner beside the price. Clicking one zooms the card (main.gd's
 # landmark_clicked handler). Up to LANDMARK_SHOWN; a "+N" on the last one
 # covers the rest (its tooltip lists them all). Filled by set_landmarks()
 # (main.gd's _refresh_landmark_badges).
 const LANDMARK_SHOWN: int = 3
+# One square icon per landmark, named after it ("Toll Road" -> toll_road.png;
+# SVG sources in src/).
+const LANDMARK_ICON_DIR: String = "res://Magopoly Assets/Icons/Landmarks/"
 const LANDMARK_FRAME: float = 1.5
 const LANDMARK_GAP: float = 2.0
 var _landmark_items: Array = []
@@ -325,7 +328,8 @@ func _name_banner_inset() -> float:
 
 func _landmark_card_size() -> Vector2:
 	var rs: Vector2 = _reading_size()
-	return Vector2(roundf(rs.x / 4.0), roundf(rs.y / 4.0))
+	var side: float = roundf(minf(rs.x / 2.6, rs.y / 3.4))
+	return Vector2(side, side)
 
 
 func _layout_landmark_cards() -> void:
@@ -368,12 +372,14 @@ func set_landmarks(items: Array) -> void:
 		# The owner's colour as a thin frame round the card.
 		var style := StyleBoxFlat.new()
 		style.bg_color = items[k].get("color", Color.WHITE)
-		style.set_corner_radius_all(2)
+		style.set_corner_radius_all(4)
 		card.add_theme_stylebox_override("panel", style)
 		var art := TextureRect.new()
-		# Buried Treasure is a token with no card of its own: Treasure Map's art.
-		var art_spell: String = "Treasure Map" if spell == "Buried Treasure" else spell
-		var icon_path: String = str(SpellData.SPELLS.get(art_spell, {}).get("icon", ""))
+		# The landmark's own icon (LANDMARK_ICONS); its card art if missing.
+		var icon_path: String = LANDMARK_ICON_DIR + spell.to_lower().replace(" ", "_") + ".png"
+		if not ResourceLoader.exists(icon_path):
+			var art_spell: String = "Treasure Map" if spell == "Buried Treasure" else spell
+			icon_path = str(SpellData.SPELLS.get(art_spell, {}).get("icon", ""))
 		if icon_path != "" and ResourceLoader.exists(icon_path):
 			art.texture = load(icon_path)
 		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE

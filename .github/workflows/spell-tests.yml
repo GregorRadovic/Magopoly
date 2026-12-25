@@ -45,6 +45,16 @@ jobs:
             timeout 300 "$GODOT" --headless --path . res://tests/$t.tscn
           done
 
+      - name: Run hero showcase (every hero through the real game)
+        if: always()
+        run: timeout 1200 "$GODOT" --headless --path . res://tests/hero_showcase.tscn
+
+      - name: Run setup screen tests (needs a display)
+        if: always()
+        run: |
+          sudo apt-get install -y -qq xvfb > /dev/null
+          timeout 300 xvfb-run -a -s "-screen 0 1920x1080x24" "$GODOT" --path . --rendering-driver opengl3 res://tests/expansion_view_tests.tscn
+
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@v4

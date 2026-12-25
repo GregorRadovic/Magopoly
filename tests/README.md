@@ -101,3 +101,10 @@ GitHub workflow.
   starting properties; batch 2: money, going first, spells), applied before
   Quickstart / BlitzStart's random properties without overlaps, and two
   players with the same hero.
+- `hero_showcase.tscn` -- every hero played through the real game: real
+  rolls and casts, clicks on the portrait, answers to the real prompts, with
+  a check of each outcome. `-- --hero=<id> --record` (with a display) saves
+  frames, captions and clicks to tests/output/showcase/<id>/ for a GIF.
+- `expansion_view_tests.tscn` -- the setup screens: the expansion card
+  viewer zooms on every click, and the game-mode options have no cursor
+  tooltip. Needs a display (see the file's header for the xvfb command).

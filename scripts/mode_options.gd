@@ -18,6 +18,5 @@ const IDLE: String = "Hover over an option to see what it does."
 static func wire(boxes: Array, info_label: Label) -> void:
 	for box in boxes:
 		var text: String = INFO.get(box.name, "")
-		box.tooltip_text = text
 		box.mouse_entered.connect(func() -> void: info_label.text = text)
 		box.mouse_exited.connect(func() -> void: info_label.text = IDLE)

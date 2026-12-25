@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b6hbgog1v0j78"
-path="res://.godot/imported/D 1 1 Landmine.png-3fb4fe32fb28e9572261d1f67a373af4.ctex"
+uid="uid://y6xb0dr3u0eb"
+path="res://.godot/imported/landmine.png-e0f86cff874ac006add4cb14ff5941a3.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://Magopoly Assets/Magopoly Expansions/D 1 1 Landmine.png"
-dest_files=["res://.godot/imported/D 1 1 Landmine.png-3fb4fe32fb28e9572261d1f67a373af4.ctex"]
+source_file="res://Magopoly Assets/Icons/Landmarks/landmine.png"
+dest_files=["res://.godot/imported/landmine.png-e0f86cff874ac006add4cb14ff5941a3.ctex"]
 
 [params]
 

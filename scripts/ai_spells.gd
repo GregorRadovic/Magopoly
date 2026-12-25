@@ -1514,7 +1514,7 @@ func _evaluate(p: Node2D, spell: String, level: int, phase: String) -> Dictionar
 				return {}
 			return {"value": 90.0 * float(li.get("rotations", 1)), "why": "cuts rent it pays by $300 for a while."}
 		"Fragile Goods":
-			return {"value": amount * 0.8, "why": "extra money each time it passes Go."} if turn else {}
+			return {"value": 70.0 * float(li.get("count", 1)), "why": "extra spells each time it passes Go."} if turn else {}
 		"Parasite":
 			if not turn:
 				return {}
@@ -1837,7 +1837,7 @@ func _eval_landmark(p: Node2D, spell: String, _level: int, li: Dictionary) -> Di
 			var v: float = (20.0 * minf(triggers, 6.0 * opps.size())) if spell == "Toll Road" else 40.0 * float(li.get("roll_penalty", 2)) / 2.0
 			return {"value": v, "answers": {"board": [best_i]}, "why": "right in front of the opponents."}
 		"Treasure Map":
-			return {"value": 25.0 * float(li.get("count", 3)), "why": "buried treasure to collect later."}
+			return {"value": 70.0 * float(li.get("count", 1)), "why": "buried treasure to collect later."}
 		"Power Sink":
 			var best_i: int = -1
 			for i in _properties():
@@ -1847,7 +1847,7 @@ func _eval_landmark(p: Node2D, spell: String, _level: int, li: Dictionary) -> Di
 					break
 			if best_i == -1:
 				return {}
-			return {"value": 50.0 * float(li.get("amount", 1)), "answers": {"board": [best_i]}, "why": "drains an opponent's Attunement."}
+			return {"value": 30.0 * float(li.get("penalty", 3)) + 50.0 * float(li.get("amount", 0)), "answers": {"board": [best_i]}, "why": "drains an opponent's Attunement."}
 		"Outland Settlements":
 			var best_i: int = -1
 			var best_gain: float = 0.0

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><defs><clipPath id="r"><rect width="256" height="256" rx="34"/></clipPath><radialGradient id="bg" cx="50%" cy="40%" r="70%"><stop offset="0" stop-color="#3a3a46"/><stop offset="1" stop-color="#16161c"/></radialGradient></defs>
+<rect x="0" y="0" width="256" height="256" rx="34" fill="url(#bg)"/>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round">
+<g stroke="#1a1a1a" stroke-width="22">
+<path d="M40 228 C60 160 30 120 80 90 C120 66 150 110 120 140 C96 164 70 140 92 118"/>
+<path d="M216 228 C196 160 226 120 176 90 C136 66 106 110 136 140 C160 164 186 140 164 118"/>
+<path d="M128 236 C128 180 110 160 128 120 C146 80 120 50 128 24"/>
+</g>
+<g stroke="#8a5a2e" stroke-width="14">
+<path d="M40 228 C60 160 30 120 80 90 C120 66 150 110 120 140 C96 164 70 140 92 118"/>
+<path d="M216 228 C196 160 226 120 176 90 C136 66 106 110 136 140 C160 164 186 140 164 118"/>
+<path d="M128 236 C128 180 110 160 128 120 C146 80 120 50 128 24"/>
+</g>
+</g>
+<g fill="#5fb84a" stroke="#1a1a1a" stroke-width="4">
+<path d="M128 40 C150 30 164 40 168 52 C150 58 136 52 128 40Z"/><path d="M80 90 C70 66 78 54 92 50 C98 66 92 80 80 90Z"/><path d="M176 90 C186 66 178 54 164 50 C158 66 164 80 176 90Z"/>
+</g>
+</svg>

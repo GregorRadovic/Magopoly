@@ -24,10 +24,15 @@ const TILE_SELECTED: Color = Color(0.95, 0.78, 0.25)
 const IMAGE_BG: Color = Color(0.11, 0.11, 0.13)
 const MUTED: Color = Color(0.55, 0.58, 0.66)
 
-# Expansion id -> picture for its tile. Empty for now: add the paths here,
-# e.g. "jail": "res://Magopoly Assets/Expansions/Jail.png". A missing file
-# just leaves the picture area blank.
-const EXPANSION_IMAGES: Dictionary = {}
+# Expansion id -> picture for its tile (filling the picture area, cropped to
+# fit). A missing file just leaves the picture area blank.
+const EXPANSION_IMAGES: Dictionary = {
+	"free_parking": "res://Magopoly Assets/Expansions/free_parking.png",
+	"jail": "res://Magopoly Assets/Expansions/jail.png",
+	"dice": "res://Magopoly Assets/Expansions/dice.png",
+	"ongoing": "res://Magopoly Assets/Expansions/ongoing.png",
+	"landmarks": "res://Magopoly Assets/Expansions/landmarks.png",
+}
 
 signal selection_changed
 
@@ -118,9 +123,8 @@ func _build() -> void:
 	for e in unlocked:
 		flow.add_child(_make_tile(e))
 	_update_all_button()
-	# Keep the popups last (drawn over everything).
+	# Keep the viewer popup last (drawn over everything).
 	move_child(_viewer, get_child_count() - 1)
-	move_child(_spell_card, get_child_count() - 1)
 
 
 func _make_tile(e: Dictionary) -> Control:
@@ -144,6 +148,7 @@ func _make_tile(e: Dictionary) -> Control:
 	var image_bg := Panel.new()
 	image_bg.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	image_bg.mouse_filter = Control.MOUSE_FILTER_PASS
+	image_bg.clip_contents = true
 	var ib := StyleBoxFlat.new()
 	ib.bg_color = IMAGE_BG
 	ib.set_corner_radius_all(6)
@@ -154,7 +159,7 @@ func _make_tile(e: Dictionary) -> Control:
 		var pic := TextureRect.new()
 		pic.texture = load(path)
 		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		pic.set_anchors_preset(Control.PRESET_FULL_RECT)
 		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		image_bg.add_child(pic)
@@ -290,8 +295,10 @@ func _build_viewer() -> void:
 	_viewer_flow.add_theme_constant_override("v_separation", 18)
 	scroll.add_child(_viewer_flow)
 	add_child(_viewer)
+	# The zoom is the viewer's own child popup, so clicking outside it closes
+	# just the zoom and leaves the viewer usable.
 	_spell_card = SPELL_CARD_SCENE.instantiate()
-	add_child(_spell_card)
+	_viewer.add_child(_spell_card)
 
 
 func _open_viewer(e: Dictionary) -> void:
@@ -314,8 +321,13 @@ func _open_viewer(e: Dictionary) -> void:
 		mini.tooltip_text = spell_name
 		col.add_child(mini)
 		mini.setup(k, icon, true)
-		mini.card_clicked.connect(func(_i: int) -> void: _spell_card.show_card(icon))
-		mini.card_right_clicked.connect(func(_i: int) -> void: _spell_card.show_card(icon))
+		# Zoom when the button is released, not pressed: a popup opened on the
+		# press swallowed the release and left later clicks on the cards
+		# unanswered (one zoom, then nothing).
+		mini.click_area.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and not ev.pressed \
+					and (ev.button_index == MOUSE_BUTTON_LEFT or ev.button_index == MOUSE_BUTTON_RIGHT):
+				_spell_card.show_card(icon))
 		var copies: int = int(cards[spell_name])
 		var note: String = ""
 		if Expansions.BASE_CARDS.has(spell_name):

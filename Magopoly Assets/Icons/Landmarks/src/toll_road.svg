@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><defs><clipPath id="r"><rect width="256" height="256" rx="34"/></clipPath><radialGradient id="bg" cx="50%" cy="40%" r="70%"><stop offset="0" stop-color="#3a3a46"/><stop offset="1" stop-color="#16161c"/></radialGradient></defs>
+<rect x="0" y="0" width="256" height="256" rx="34" fill="url(#bg)"/>
+<path clip-path="url(#r)" d="M50 256 L104 120 L152 120 L206 256Z" fill="#55555e"/>
+<path d="M128 132 L128 150 M128 168 L128 190 M128 208 L128 232" stroke="#e8e8e8" stroke-width="7"/>
+<g stroke="#1a1a1a" stroke-width="6" stroke-linejoin="round">
+<rect x="26" y="104" width="30" height="110" rx="4" fill="#8a8f96"/>
+<rect x="40" y="96" width="196" height="26" rx="8" fill="#f2f2f2"/>
+</g>
+<g fill="#d8312a"><rect x="70" y="99" width="22" height="20"/><rect x="116" y="99" width="22" height="20"/><rect x="162" y="99" width="22" height="20"/><rect x="208" y="99" width="22" height="20"/></g>
+<circle cx="178" cy="62" r="34" fill="#f2c230" stroke="#1a1a1a" stroke-width="6"/>
+<text x="178" y="78" font-family="DejaVu Sans" font-weight="bold" font-size="46" text-anchor="middle" fill="#8a5a00">$</text>
+</svg>

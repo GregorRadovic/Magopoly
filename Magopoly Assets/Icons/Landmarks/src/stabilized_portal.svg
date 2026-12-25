@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><defs><clipPath id="r"><rect width="256" height="256" rx="34"/></clipPath><radialGradient id="bg" cx="50%" cy="40%" r="70%"><stop offset="0" stop-color="#3a3a46"/><stop offset="1" stop-color="#16161c"/></radialGradient></defs>
+<rect x="0" y="0" width="256" height="256" rx="34" fill="url(#bg)"/>
+<defs><radialGradient id="pg" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#e8fbff"/><stop offset="0.35" stop-color="#5fd6ff"/><stop offset="1" stop-color="#1a3fa8"/></radialGradient></defs>
+<ellipse cx="128" cy="128" rx="74" ry="98" fill="url(#pg)" stroke="#1a1a1a" stroke-width="6"/>
+<path d="M128 70 C164 76 170 120 140 132 C116 142 104 116 124 108" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" opacity="0.85"/>
+<path d="M128 186 C92 180 86 136 116 124" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" opacity="0.6"/>
+<g fill="#9aa3ad" stroke="#1a1a1a" stroke-width="5">
+<rect x="40" y="118" width="30" height="20" rx="4"/><rect x="186" y="118" width="30" height="20" rx="4"/>
+<rect x="118" y="16" width="20" height="26" rx="4"/><rect x="118" y="214" width="20" height="26" rx="4"/>
+</g>
+</svg>

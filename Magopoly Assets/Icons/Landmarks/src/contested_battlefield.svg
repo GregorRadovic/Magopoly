@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><defs><clipPath id="r"><rect width="256" height="256" rx="34"/></clipPath><radialGradient id="bg" cx="50%" cy="40%" r="70%"><stop offset="0" stop-color="#3a3a46"/><stop offset="1" stop-color="#16161c"/></radialGradient></defs>
+<rect x="0" y="0" width="256" height="256" rx="34" fill="url(#bg)"/>
+<g stroke="#1a1a1a" stroke-width="6" stroke-linejoin="round">
+<g transform="rotate(45 128 128)">
+<path d="M114 18 L142 18 L142 156 L128 176 L114 156Z" fill="#d6dde4"/>
+<rect x="96" y="160" width="64" height="14" rx="4" fill="#c99a3a"/><rect x="121" y="174" width="14" height="40" fill="#6b3f1f"/><circle cx="128" cy="222" r="10" fill="#c99a3a"/>
+</g>
+<g transform="rotate(-45 128 128)">
+<path d="M114 18 L142 18 L142 156 L128 176 L114 156Z" fill="#d6dde4"/>
+<rect x="96" y="160" width="64" height="14" rx="4" fill="#c99a3a"/><rect x="121" y="174" width="14" height="40" fill="#6b3f1f"/><circle cx="128" cy="222" r="10" fill="#c99a3a"/>
+</g>
+</g>
+<g transform="translate(128 74)"><path d="M0 -22 L7 -7 L22 0 L7 7 L0 22 L-7 7 L-22 0 L-7 -7Z" fill="#ff7a3a"/><circle r="6" fill="#ffe0a0"/></g>
+</svg>
