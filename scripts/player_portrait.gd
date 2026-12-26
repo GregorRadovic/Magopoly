@@ -1,13 +1,14 @@
 extends Control
 
-# Section 1 of a Players-panel row, top to bottom:
-#   - the player's profile picture with their name across the top (and a
-#     Jail symbol in the top-right corner while they're in Jail),
-#   - a row with their money,
-#   - a row of up to three symbols, each shown only when the player has at
-#     least one of its thing: spiral (Temporary Attunement), fire (ongoing
-#     enchantments on them), target (landmarks they own). The row folds away
-#     when none of them apply.
+# The top of a player's tile in the Players panel:
+#   - the player's picture with their name across the top (their piece in
+#     the top-left corner, a Jail symbol in the top-right while in Jail),
+#   - Bar 1: their money (left) and hand_slot (right) for main.gd's
+#     face-down card with its count.
+# The symbol row -- spiral (Temporary Attunement), fire (ongoing
+# enchantments on them), target (landmarks they own), each with its count
+# and shown only when there's at least one -- is Bar 3 of the tile:
+# main.gd moves it below the properties with take_symbol_row().
 # Name and money are in the player's colour. Hovering a symbol (or the Jail
 # symbol) emits symbol_hovered so main.gd can show the details. The picture
 # is the hero-select placeholder (a dark square with a silhouette, see
@@ -17,11 +18,12 @@ signal symbol_hovered(kind: String, on: bool, rect: Rect2)
 # Hero Mode: the picture was clicked (use the hero's ability).
 signal picture_clicked
 
-const PICTURE_SIZE: Vector2 = Vector2(140, 140)
-const MONEY_ROW_H: float = 34.0
-const SYMBOL_ROW_H: float = 34.0
-const SYMBOL_SIZE: float = 28.0
-const JAIL_SIZE: float = 30.0
+const PICTURE_SIZE: Vector2 = Vector2(190, 108)
+const MONEY_ROW_H: float = 30.0
+const SYMBOL_ROW_H: float = 24.0
+const SYMBOL_SIZE: float = 22.0
+const JAIL_SIZE: float = 24.0
+const MARKER_SIZE: float = 22.0
 const SYMBOL_TEXTURES: Dictionary = {
 	"attunement": preload("res://Magopoly Assets/Icons/spiral.svg"),
 	"ongoing": preload("res://Magopoly Assets/Icons/fire.svg"),
@@ -38,8 +40,8 @@ const SYMBOL_TIPS: Dictionary = {
 const GOLD: Color = Color(1.0, 0.8, 0.25)
 const BG: Color = Color(0.2, 0.2, 0.24)
 const SILHOUETTE: Color = Color(0.46, 0.47, 0.53)
-const NAME_SIZE: int = 20
-const MONEY_SIZE: int = 26
+const NAME_SIZE: int = 18
+const MONEY_SIZE: int = 22
 
 var player_color: Color = Color.WHITE
 var picture: Texture2D = null   # Hero Mode: the hero's portrait
@@ -47,7 +49,13 @@ var _name_label: Label
 var _money_label: Label
 var _symbol_row: HBoxContainer
 var _symbols: Dictionary = {}
+var _symbol_counts: Dictionary = {}
+var _symbol_taken: bool = false
 var _jail_icon: TextureRect
+# The player's piece, top-left of the picture (main.gd sets its texture).
+var marker_icon: TextureRect
+# Right end of Bar 1: main.gd puts the face-down hand card and count here.
+var hand_slot: HBoxContainer
 var _hero_zone: Control
 # Hero Mode: "" (no clickable ability), "ready" or "used"; uses left.
 var ultimate_state: String = ""
@@ -60,9 +68,17 @@ func _init() -> void:
 	_name_label = _make_label(NAME_SIZE)
 	_name_label.name = "NameLabel"
 	_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_name_label.position = Vector2(4, 2)
-	_name_label.size = Vector2(PICTURE_SIZE.x - 8, 30)
+	_name_label.position = Vector2(4, 1)
+	_name_label.size = Vector2(PICTURE_SIZE.x - 8, 26)
 	add_child(_name_label)
+	marker_icon = TextureRect.new()
+	marker_icon.name = "MarkerIcon"
+	marker_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	marker_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	marker_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	marker_icon.position = Vector2(4, 3)
+	marker_icon.size = Vector2(MARKER_SIZE, MARKER_SIZE)
+	add_child(marker_icon)
 
 	# Hovering the picture shows the hero; clicking it uses their ability.
 	# Under the Jail symbol (added after), so that keeps its own tooltip.
@@ -89,11 +105,19 @@ func _init() -> void:
 
 	_money_label = _make_label(MONEY_SIZE)
 	_money_label.name = "MoneyLabel"
-	_money_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_money_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_money_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_money_label.position = Vector2(0, PICTURE_SIZE.y)
-	_money_label.size = Vector2(PICTURE_SIZE.x, MONEY_ROW_H)
+	_money_label.position = Vector2(2, PICTURE_SIZE.y)
+	_money_label.size = Vector2(PICTURE_SIZE.x * 0.6, MONEY_ROW_H)
 	add_child(_money_label)
+
+	hand_slot = HBoxContainer.new()
+	hand_slot.name = "HandSlot"
+	hand_slot.alignment = BoxContainer.ALIGNMENT_END
+	hand_slot.mouse_filter = Control.MOUSE_FILTER_PASS
+	hand_slot.position = Vector2(PICTURE_SIZE.x * 0.45, PICTURE_SIZE.y)
+	hand_slot.size = Vector2(PICTURE_SIZE.x * 0.55 - 2, MONEY_ROW_H)
+	add_child(hand_slot)
 
 	_symbol_row = HBoxContainer.new()
 	_symbol_row.name = "Symbols"
@@ -109,6 +133,14 @@ func _init() -> void:
 		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		_symbol_row.add_child(icon)
 		_symbols[kind] = icon
+		var count := _make_label(14)
+		count.name = kind.capitalize() + "Count"
+		count.add_theme_color_override("font_color", Color(0.85, 0.85, 0.9))
+		count.add_theme_constant_override("outline_size", 4)
+		count.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		count.visible = false
+		_symbol_row.add_child(count)
+		_symbol_counts[kind] = count
 	_symbols["jail"] = _jail_icon
 	_update_size()
 
@@ -136,13 +168,30 @@ func _make_icon(tex: Texture2D, side: float, kind: String) -> TextureRect:
 	return icon
 
 
-# Picture + money row, plus the symbol row only while it has something in it.
+# Picture + money row (+ the symbol row while it's still here and has
+# something in it).
 func _update_size() -> void:
+	if _symbol_taken:
+		custom_minimum_size = Vector2(PICTURE_SIZE.x, PICTURE_SIZE.y + MONEY_ROW_H)
+		return
 	var any: bool = false
 	for kind in ["attunement", "ongoing", "landmarks"]:
 		any = any or _symbols[kind].visible
 	_symbol_row.visible = any
 	custom_minimum_size = Vector2(PICTURE_SIZE.x, PICTURE_SIZE.y + MONEY_ROW_H + (SYMBOL_ROW_H if any else 0.0))
+
+
+# Hands the symbol row to the caller (the tile's Bar 3): it stays laid out
+# by its new parent, always there, so every tile keeps the same height.
+func take_symbol_row() -> HBoxContainer:
+	_symbol_taken = true
+	remove_child(_symbol_row)
+	_symbol_row.visible = true
+	_symbol_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_symbol_row.custom_minimum_size = Vector2(0, SYMBOL_ROW_H)
+	_symbol_row.add_theme_constant_override("separation", 4)
+	_update_size()
+	return _symbol_row
 
 
 func set_player_color(c: Color) -> void:
@@ -161,7 +210,7 @@ func set_info(player_name: String, money: int) -> void:
 # Shrink a long name until it fits across the picture (clear of the Jail
 # symbol when that's showing).
 func _fit_name() -> void:
-	var room: float = PICTURE_SIZE.x - 10.0 - (2.0 * (JAIL_SIZE + 4.0) if _jail_icon.visible else 0.0)
+	var room: float = PICTURE_SIZE.x - 10.0 - 2.0 * (maxf(JAIL_SIZE, MARKER_SIZE) + 4.0)
 	var font: Font = get_theme_default_font()
 	var fs: int = NAME_SIZE
 	while fs > 11 and font.get_string_size(_name_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > room:
@@ -171,9 +220,14 @@ func _fit_name() -> void:
 
 # Shows each symbol only if its count is above zero.
 func set_symbols(attunement: int, ongoing: int, landmarks: int) -> void:
-	_symbols["attunement"].visible = attunement > 0
-	_symbols["ongoing"].visible = ongoing > 0
-	_symbols["landmarks"].visible = landmarks > 0
+	var counts: Dictionary = {"attunement": attunement, "ongoing": ongoing, "landmarks": landmarks}
+	for kind in counts:
+		var n: int = int(counts[kind])
+		_symbols[kind].visible = n > 0
+		_symbol_counts[kind].visible = n > 1
+		_symbol_counts[kind].text = "x%d" % n
+		# A little space before the next symbol.
+		_symbol_counts[kind].custom_minimum_size.x = 0.0
 	_update_size()
 
 
@@ -220,7 +274,12 @@ func _draw() -> void:
 	var r := Rect2(Vector2.ZERO, PICTURE_SIZE)
 	draw_rect(r, BG)
 	if picture:
-		draw_texture_rect(picture, r, false)
+		# Hero art is square: show a band of it the shape of the picture,
+		# a little above the middle (where faces usually are).
+		var ts: Vector2 = picture.get_size()
+		var band_h: float = minf(ts.y, ts.x * r.size.y / r.size.x)
+		var src := Rect2(0, (ts.y - band_h) * 0.3, ts.x, band_h)
+		draw_texture_rect_region(picture, r, src)
 		# Darken the top so the name reads over the picture.
 		for k in 30:
 			draw_rect(Rect2(0, k, r.size.x, 1), Color(0, 0, 0, 0.55 * (1.0 - k / 30.0)))
@@ -229,7 +288,8 @@ func _draw() -> void:
 		return
 	# Same silhouette as the hero-select placeholder, set a little lower so
 	# the name has room above the head.
-	var area := Rect2(Vector2(8, 24), Vector2(r.size.x - 16, r.size.y - 24))
+	var side: float = minf(r.size.x, r.size.y)
+	var area := Rect2(Vector2((r.size.x - side) * 0.5 + 8, 22), Vector2(side - 16, side - 22))
 	var cx: float = area.get_center().x
 	var head_r: float = area.size.x * 0.17
 	draw_circle(Vector2(cx, area.position.y + area.size.y * 0.34), head_r, SILHOUETTE)

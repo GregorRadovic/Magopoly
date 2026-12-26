@@ -4,7 +4,7 @@ class_name BoardSpace
 signal clicked(index: int)
 # A landmark badge on this tile was clicked (main.gd zooms in on its card,
 # or treats it as a click on the tile while something is being picked).
-signal landmark_clicked(index: int, spell: String)
+signal landmark_clicked(index: int, spell: String, landmark_id: int)
 
 # Border thickness, colour-banner height (top strip) and ownership-banner
 # thickness -- the ownership banner juts OUTSIDE the tile toward the board's
@@ -368,7 +368,7 @@ func set_landmarks(items: Array) -> void:
 		card.tooltip_text = tip
 		card.mouse_filter = Control.MOUSE_FILTER_STOP
 		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		card.gui_input.connect(_on_landmark_badge_input.bind(spell))
+		card.gui_input.connect(_on_landmark_badge_input.bind(spell, int(items[k].get("id", -1))))
 		# The owner's colour as a thin frame round the card.
 		var style := StyleBoxFlat.new()
 		style.bg_color = items[k].get("color", Color.WHITE)
@@ -531,9 +531,9 @@ func set_targeted(value: bool, color: Color = TARGET_OUTLINE_COLOR) -> void:
 		style.bg_color = Color(color.r, color.g, color.b, 0.12)
 
 
-func _on_landmark_badge_input(event: InputEvent, spell: String) -> void:
+func _on_landmark_badge_input(event: InputEvent, spell: String, landmark_id: int) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		landmark_clicked.emit(index, spell)
+		landmark_clicked.emit(index, spell, landmark_id)
 
 
 func _on_click_area_gui_input(event: InputEvent) -> void:

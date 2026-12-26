@@ -296,11 +296,11 @@ var player_marker_icons: Array[TextureRect] = []
 const PlayerPortrait = preload("res://scripts/player_portrait.gd")
 var player_portraits: Array = []
 const PANEL_MARKER_SIZE: float = 40.0
-@onready var player_list: VBoxContainer = $UI/PlayersPanel/VBox/PlayersScroll/PlayerList
+@onready var player_list: GridContainer = $UI/PlayersPanel/VBox/PlayersScroll/PlayerList
 # One entry per slot, filled by _build_player_rows() from player_row.tscn.
 var player_header_labels: Array[Label] = []
 var player_properties_flows: Array[HFlowContainer] = []
-var player_spells_flows: Array[HFlowContainer] = []
+var player_spells_flows: Array[Container] = []
 var player_attunement_flows: Array[HFlowContainer] = []
 # Each player's ongoing effects and landmarks, on their own line under the
 # cards (built in _build_player_rows; hidden while empty).
@@ -1634,95 +1634,256 @@ func _tutorial_blocks(action: String) -> bool:
 # fills the parallel lookup arrays. Runs before _spawn_players(), which needs
 # them. The rows live inside a ScrollContainer, so 5+ active players just make
 # the panel scroll.
+# The Players panel: one compact tile per player, four to a row --
+#   the picture with their name on top (their piece top-left), then
+#   Bar 1: money and the face-down hand card with its count,
+#   Bar 2: their properties as small coloured squares, one stack per colour
+#     group like the cards used to be (click / right-click as before),
+#   Bar 3: the symbols for Temporary Attunement, ongoing enchantments and
+#     landmarks (hover for details), and the player's status on the right.
+const PLAYER_TILE_COLUMNS: int = 4
+const PROPS_BAR_H: float = 44.0
+
 func _build_player_rows() -> void:
+	player_list.columns = PLAYER_TILE_COLUMNS
+	player_list.add_theme_constant_override("h_separation", 8)
+	player_list.add_theme_constant_override("v_separation", 8)
 	for i in GameState.MAX_PLAYERS:
-		var row: VBoxContainer = PLAYER_ROW_SCENE.instantiate()
 		var frame := PanelContainer.new()
 		frame.name = "PlayerRowFrame%d" % i
 		frame.mouse_filter = Control.MOUSE_FILTER_PASS
 		player_list.add_child(frame)
-		# Section 1 (profile picture with name and money) on the left, the
-		# rest of the row to its right.
-		var outer := VBoxContainer.new()
-		outer.name = "RowOuter"
-		outer.add_theme_constant_override("separation", 6)
-		outer.mouse_filter = Control.MOUSE_FILTER_PASS
-		frame.add_child(outer)
-		var sep: HSeparator = row.get_node("TopSeparator")
-		row.remove_child(sep)
-		sep.owner = null
-		outer.add_child(sep)
-		var sections := HBoxContainer.new()
-		sections.name = "Sections"
-		sections.add_theme_constant_override("separation", 14)
-		sections.mouse_filter = Control.MOUSE_FILTER_PASS
-		outer.add_child(sections)
+		var row := VBoxContainer.new()
+		row.name = "PlayerTile"
+		row.add_theme_constant_override("separation", 3)
+		row.mouse_filter = Control.MOUSE_FILTER_PASS
+		frame.add_child(row)
+		var sep := HSeparator.new()
+		sep.visible = false
+		row.add_child(sep)
 		var portrait: Control = PlayerPortrait.new()
 		portrait.name = "Portrait"
-		sections.add_child(portrait)
+		row.add_child(portrait)
+		# Clicking the tile (anywhere that isn't a property square, a symbol
+		# or a ready hero ability) opens the player's full display.
+		frame.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+				_open_player_popup(i))
 		player_portraits.append(portrait)
 		portrait.symbol_hovered.connect(_on_portrait_symbol_hovered.bind(i))
 		portrait.picture_clicked.connect(_on_portrait_clicked.bind(i))
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sections.add_child(row)
 		player_row_frames.append(frame)
 		player_rows.append(row)
 		player_row_separators.append(sep)
-		var header: Label = row.get_node("HeaderLabel")
-		player_header_labels.append(header)
-		# The player's piece (player_markers.gd) in front of their name, tinted
-		# like it is on the board.
-		var header_row := HBoxContainer.new()
-		header_row.add_theme_constant_override("separation", 10)
-		row.add_child(header_row)
-		row.move_child(header_row, header.get_index())
-		var marker_icon := TextureRect.new()
-		marker_icon.name = "MarkerIcon"
-		marker_icon.custom_minimum_size = Vector2(PANEL_MARKER_SIZE, PANEL_MARKER_SIZE)
-		marker_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		marker_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		marker_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		header_row.add_child(marker_icon)
-		player_marker_icons.append(marker_icon)
-		row.remove_child(header)
-		header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		header_row.add_child(header)
+		player_marker_icons.append(portrait.marker_icon)
+		# Targeted by a spell: a badge across the bottom of the picture.
 		var badge := Label.new()
 		badge.name = "TargetBadge"
 		badge.text = TARGET_BADGE_TEXT
 		badge.visible = false
-		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		badge.add_theme_font_size_override("font_size", 18)
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge.add_theme_font_size_override("font_size", 14)
 		badge.add_theme_color_override("font_color", Color.WHITE)
 		badge.add_theme_color_override("font_outline_color", Color(0.08, 0.08, 0.1))
 		badge.add_theme_constant_override("outline_size", 4)
-		header_row.add_child(badge)
+		badge.position = Vector2(portrait.PICTURE_SIZE.x * 0.5 - 50, portrait.PICTURE_SIZE.y - 26)
+		badge.size = Vector2(100, 22)
+		portrait.add_child(badge)
 		player_target_badges.append(badge)
-		_style_player_row(i)
-		var props_flow: HFlowContainer = row.get_node("AssetsRow/PropertiesFlow")
-		# Card stacks need more room than the spell hand next to them.
-		props_flow.size_flags_stretch_ratio = 2.2
-		props_flow.add_theme_constant_override("h_separation", 8)
-		props_flow.add_theme_constant_override("v_separation", 8)
+		# Bar 2: properties.
+		var props_flow := HFlowContainer.new()
+		props_flow.name = "PropertiesFlow"
+		props_flow.custom_minimum_size = Vector2(portrait.PICTURE_SIZE.x, PROPS_BAR_H)
+		props_flow.add_theme_constant_override("h_separation", 4)
+		props_flow.add_theme_constant_override("v_separation", 4)
+		props_flow.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.add_child(props_flow)
 		player_properties_flows.append(props_flow)
-		var spells_flow: HFlowContainer = row.get_node("AssetsRow/SpellsFlow")
-		# Just the face-down hand card and its count now: no need for a share
-		# of the row's width.
-		spells_flow.size_flags_horizontal = Control.SIZE_FILL
-		spells_flow.custom_minimum_size.x = 130
-		player_spells_flows.append(spells_flow)
-		# Temporary Attunement, ongoing enchantments and landmarks are the
-		# symbols on the portrait now (hover for details).
-		row.get_node("AssetsRow/AttunementFlow").visible = false
-		row.get_node("AssetsRow/AttunementVSeparator").visible = false
-		player_attunement_flows.append(row.get_node("AssetsRow/AttunementFlow"))
+		# Bar 3: the symbols, and the status (Paused, Bankrupt...) after them.
+		var bar3 := HBoxContainer.new()
+		bar3.name = "Bar3"
+		bar3.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.add_child(bar3)
+		var symbols: HBoxContainer = portrait.take_symbol_row()
+		symbols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar3.add_child(symbols)
+		var header := Label.new()
+		header.name = "StatusLabel"
+		header.add_theme_font_size_override("font_size", 13)
+		header.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		header.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		header.clip_text = true
+		header.custom_minimum_size.x = 0
+		bar3.add_child(header)
+		player_header_labels.append(header)
+		_style_player_row(i)
+		# Bar 1's right end: the hand (rebuilt in _update_player_panels).
+		player_spells_flows.append(portrait.hand_slot)
+		# Unused now: kept so older code paths have something to touch.
 		var effects := HFlowContainer.new()
-		effects.name = "EffectsFlow"
-		effects.add_theme_constant_override("h_separation", 22)
-		effects.add_theme_constant_override("v_separation", 4)
 		effects.visible = false
 		row.add_child(effects)
 		player_effects_flows.append(effects)
+		player_attunement_flows.append(effects)
+
+
+# --- A player's full display (click their tile) -----------------------------
+# The bigger view the panel used to show: picture, money and hand, their
+# properties as card stacks (click / right-click as on the board panel), and
+# their Temporary Attunement, ongoing enchantments and landmarks as cards.
+# A plain popup: clicking outside closes it. It follows the game while open.
+var _player_popup: PopupPanel
+var _player_popup_box: VBoxContainer
+var _player_popup_pid: int = -1
+
+
+func _open_player_popup(pid: int) -> void:
+	if pid < 0 or pid >= players.size() or not player_row_frames[pid].visible:
+		return
+	if not _player_pick_ids.is_empty():
+		return   # picking a player: the click is a pick, not a look
+	if _player_popup == null:
+		_player_popup = PopupPanel.new()
+		_player_popup.name = "PlayerPopup"
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(0.11, 0.11, 0.14)
+		style.border_color = Color(0.45, 0.45, 0.52)
+		style.set_border_width_all(2)
+		style.set_corner_radius_all(10)
+		style.set_content_margin_all(18)
+		_player_popup.add_theme_stylebox_override("panel", style)
+		_player_popup_box = VBoxContainer.new()
+		_player_popup_box.add_theme_constant_override("separation", 12)
+		_player_popup.add_child(_player_popup_box)
+		add_child(_player_popup)
+		_player_popup.popup_hide.connect(func() -> void: _player_popup_pid = -1)
+	_player_popup_pid = pid
+	_fill_player_popup(pid)
+	_player_popup.reset_size()
+	_player_popup.popup_centered()
+	# Lay out once more now its contents have their sizes, and re-centre.
+	await get_tree().process_frame
+	if is_instance_valid(_player_popup) and _player_popup.visible:
+		_player_popup.reset_size()
+		_player_popup.popup_centered()
+
+
+func _fill_player_popup(pid: int) -> void:
+	if pid < 0 or _player_popup_box == null:
+		return
+	for c in _player_popup_box.get_children():
+		_player_popup_box.remove_child(c)
+		c.queue_free()
+	var p: Node2D = players[pid]
+	var col: Color = PLAYER_COLORS[pid]
+	_player_popup.get_theme_stylebox("panel").border_color = col
+	# Header: picture, name, money, hand, status.
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 18)
+	_player_popup_box.add_child(head)
+	var pic := TextureRect.new()
+	pic.custom_minimum_size = Vector2(150, 150)
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	pic.texture = Heroes.picture(GameState.player_heroes[pid]) if GameState.hero_mode and pid < GameState.player_heroes.size() else null
+	if pic.texture == null:
+		pic.texture = PlayerMarkers.icon(p.marker)
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		pic.modulate = Color.WHITE.lerp(col, p.MARKER_TINT)
+	head.add_child(pic)
+	var info := VBoxContainer.new()
+	info.add_theme_constant_override("separation", 4)
+	head.add_child(info)
+	var name_l := Label.new()
+	name_l.text = PLAYER_NAMES[pid]
+	name_l.add_theme_font_size_override("font_size", 34)
+	name_l.add_theme_color_override("font_color", col)
+	info.add_child(name_l)
+	if _hero_of(pid) != "":
+		var hero_l := Label.new()
+		hero_l.text = "%s -- %s" % [Heroes.hero_name(_hero_of(pid)), Heroes.subtitle(_hero_of(pid))]
+		hero_l.add_theme_font_size_override("font_size", 20)
+		hero_l.add_theme_color_override("font_color", Color(0.62, 0.8, 1.0))
+		info.add_child(hero_l)
+	var money_l := Label.new()
+	money_l.text = "$%d    ·    %d spell%s in hand" % [p.money, p.spell_hand.size(), "" if p.spell_hand.size() == 1 else "s"]
+	money_l.add_theme_font_size_override("font_size", 26)
+	info.add_child(money_l)
+	var status: String = _player_display_name(pid).trim_prefix(PLAYER_NAMES[pid]).strip_edges()
+	if status != "":
+		var st := Label.new()
+		st.text = status
+		st.add_theme_font_size_override("font_size", 18)
+		st.add_theme_color_override("font_color", Color(0.8, 0.8, 0.85))
+		info.add_child(st)
+	# Properties: the card stacks.
+	var props_title := Label.new()
+	props_title.text = "Properties" if not p.owned_property_indices.is_empty() else "No properties"
+	props_title.add_theme_font_size_override("font_size", 22)
+	_player_popup_box.add_child(props_title)
+	if not p.owned_property_indices.is_empty():
+		var flow := HFlowContainer.new()
+		flow.custom_minimum_size.x = 820
+		flow.add_theme_constant_override("h_separation", 10)
+		flow.add_theme_constant_override("v_separation", 10)
+		_player_popup_box.add_child(flow)
+		for group in _panel_property_groups(pid):
+			flow.add_child(_build_property_stack(group, pid))
+	# Temporary Attunement, ongoing enchantments, landmarks.
+	var att: Array = _attunement_lines(pid)
+	if not att.is_empty():
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 16)
+		var t := Label.new()
+		t.text = "Temporary Attunement:"
+		t.add_theme_font_size_override("font_size", 20)
+		row.add_child(t)
+		for line in att:
+			var l := Label.new()
+			l.text = str(line[0])
+			l.add_theme_font_size_override("font_size", 20)
+			l.add_theme_color_override("font_color", line[1])
+			row.add_child(l)
+		_player_popup_box.add_child(row)
+	# Ongoing enchantments and landmarks side by side, to keep it short.
+	var sections := HBoxContainer.new()
+	sections.add_theme_constant_override("separation", 40)
+	_player_popup_box.add_child(sections)
+	for section in [["Ongoing enchantments", _ongoing_cards(pid)], ["Landmarks", _landmark_cards(pid)]]:
+		var cards: Array = section[1]
+		if cards.is_empty():
+			continue
+		var sec := VBoxContainer.new()
+		sec.add_theme_constant_override("separation", 6)
+		sections.add_child(sec)
+		var t2 := Label.new()
+		t2.text = str(section[0])
+		t2.add_theme_font_size_override("font_size", 22)
+		sec.add_child(t2)
+		var row2 := HFlowContainer.new()
+		row2.add_theme_constant_override("h_separation", 14)
+		row2.add_theme_constant_override("v_separation", 10)
+		row2.custom_minimum_size.x = minf(cards.size(), 4) * (SYMBOL_CARD_SIZE.x + 14)
+		sec.add_child(row2)
+		for card in cards:
+			var c2 := VBoxContainer.new()
+			c2.add_theme_constant_override("separation", 4)
+			var art := TextureRect.new()
+			art.texture = load(str(SpellData.SPELLS.get(card["spell"], {}).get("icon", ""))) if SpellData.SPELLS.has(card["spell"]) else CARDBACK_TEXTURE
+			art.custom_minimum_size = SYMBOL_CARD_SIZE
+			art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			c2.add_child(art)
+			var note := Label.new()
+			note.text = ("Level %d\n" % int(card["level"]) if int(card["level"]) > 0 else "") + "\n".join(card["notes"])
+			note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			note.custom_minimum_size.x = SYMBOL_CARD_SIZE.x
+			note.add_theme_font_size_override("font_size", 15)
+			c2.add_child(note)
+			row2.add_child(c2)
+	_player_popup.reset_size.call_deferred()
 
 
 # Makes an action-panel button stand out (amber fill, gold border), or puts
@@ -2194,6 +2355,10 @@ func _spend_charge(p: Node2D, kind: String) -> void:
 
 func _on_portrait_clicked(pid: int) -> void:
 	if _ultimate_state(pid) != "ready" and not (_hero_of(pid) == "wimpy" and not players[pid].iou.is_empty()):
+		_open_player_popup(pid)   # nothing to use: show the player instead
+		return
+	if (GameState.online and not GameState.is_slot_local(pid)) or (not GameState.online and players[pid].is_ai):
+		_open_player_popup(pid)   # someone else's hero
 		return
 	if GameState.online:
 		if not GameState.is_slot_local(pid):
@@ -7279,7 +7444,7 @@ func _place_symbol_popup() -> void:
 # current player's if they're human, otherwise the last human's to have had
 # the turn; with more than one human here, name tabs above the hand switch
 # between them (e.g. to answer with a spell, or to offer cards in a trade).
-const PANEL_HAND_CARD_SIZE: Vector2 = Vector2(70, 98)
+const PANEL_HAND_CARD_SIZE: Vector2 = Vector2(17, 24)
 const HAND_PANEL_TOP: float = 772.0
 const HAND_CARD_SIZE: Vector2 = Vector2(140, 196)
 var hand_panel: Panel = null
@@ -7416,15 +7581,16 @@ func _build_hand_stack(player_index: int) -> Control:
 	var hand: Array = players[player_index].spell_hand
 	var box := HBoxContainer.new()
 	box.name = "HandStack"
-	box.add_theme_constant_override("separation", 8)
+	box.add_theme_constant_override("separation", 4)
 	box.mouse_filter = Control.MOUSE_FILTER_PASS
+	box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var back := TextureRect.new()
 	back.name = "HandCard"
 	back.texture = CARDBACK_TEXTURE
 	back.custom_minimum_size = PANEL_HAND_CARD_SIZE
 	back.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	back.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	back.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if hand.is_empty():
 		back.modulate = Color(1, 1, 1, 0.3)
@@ -7433,7 +7599,7 @@ func _build_hand_stack(player_index: int) -> Control:
 	count.name = "HandCount"
 	count.text = "x%d" % hand.size()
 	count.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	count.add_theme_font_size_override("font_size", 28)
+	count.add_theme_font_size_override("font_size", 18)
 	box.add_child(count)
 	var offered: int = 0
 	if _trading:
@@ -7442,9 +7608,10 @@ func _build_hand_stack(player_index: int) -> Control:
 				offered += 1
 	if offered > 0:
 		var note := Label.new()
-		note.text = "%d offered" % offered
+		note.text = "(%d)" % offered
+		note.tooltip_text = "%d offered in the trade" % offered
 		note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		note.add_theme_font_size_override("font_size", 16)
+		note.add_theme_font_size_override("font_size", 14)
 		note.add_theme_color_override("font_color", Color(1.0, 0.82, 0.25))
 		box.add_child(note)
 		_add_trade_outline(back)
@@ -7550,6 +7717,78 @@ func _build_property_stack(group: Array, player_index: int = -1) -> Control:
 					_show_property_details(space_index))
 		view.add_child(hit)
 	stack.custom_minimum_size = card_size + Vector2(0, maxi(0, group.size() - 1) * PANEL_CARD_PEEK)
+	return stack
+
+
+# Bar 2 of a player's tile: each property a small square in its colour
+# group's colour, one stack per group (each square peeking out below the
+# one before, like the card stacks did). Mortgaged: dimmed and struck
+# through. Offered in a trade: gold outline. Left click / right click as on
+# a property card; hover for the name.
+const PROP_SQUARE: float = 16.0
+const PROP_SQUARE_PEEK: float = 7.0
+
+
+class PropSquare extends Control:
+	var col: Color = Color.WHITE
+	var mortgaged: bool = false
+	var offered: bool = false
+
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, size)
+		draw_rect(r, col.darkened(0.55) if mortgaged else col)
+		# Dark squares (railroads) get a light edge so a stack of them reads.
+		var dark: bool = col.get_luminance() < 0.3
+		draw_rect(r, Color(0.75, 0.75, 0.8, 0.7) if dark else Color(0.05, 0.05, 0.07), false, 1.0)
+		if mortgaged:
+			draw_line(Vector2(2, 2), size - Vector2(2, 2), Color(0.95, 0.2, 0.2), 2.0)
+			draw_line(Vector2(size.x - 2, 2), Vector2(2, size.y - 2), Color(0.95, 0.2, 0.2), 2.0)
+		if offered:
+			draw_rect(r.grow(1.5), Color(1.0, 0.82, 0.25), false, 2.0)
+
+
+func _build_property_mini_stack(group: Array, player_index: int) -> Control:
+	var stack := Control.new()
+	stack.name = "PropertyStack"
+	stack.mouse_filter = Control.MOUSE_FILTER_PASS
+	for k in group.size():
+		var space_index: int = group[k]
+		var color_name: String = "railroad" if space_index == 0 else str(board.get_space_info(space_index).get("color", ""))
+		var sq := PropSquare.new()
+		sq.col = board.COLOR_GROUP_COLORS.get(color_name, Color.GRAY)
+		if color_name == "railroad":
+			sq.col = Color(0.2, 0.2, 0.23)
+		sq.mortgaged = board.spaces[space_index].is_mortgaged
+		sq.offered = _trading and (_trade1_offered.has(space_index) or _trade2_offered.has(space_index))
+		sq.position = Vector2(0, k * PROP_SQUARE_PEEK)
+		sq.size = Vector2(PROP_SQUARE, PROP_SQUARE)
+		stack.add_child(sq)
+		var ghost: Dictionary = _card_ghost(player_index, space_index)
+		if not ghost.is_empty():
+			var left: float = _fade_left(int(ghost["start"]))
+			sq.modulate.a = left
+			sq.create_tween().tween_property(sq, "modulate:a", 0.0, left * CARD_FADE_SEC)
+			sq.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			continue
+		var key: String = "%d:%d" % [player_index, space_index]
+		if _card_fade_in.has(key):
+			var left_in: float = _fade_left(int(_card_fade_in[key]))
+			if left_in <= 0.0:
+				_card_fade_in.erase(key)
+			else:
+				sq.modulate.a = 1.0 - left_in
+				sq.create_tween().tween_property(sq, "modulate:a", 1.0, left_in * CARD_FADE_SEC)
+		sq.mouse_filter = Control.MOUSE_FILTER_STOP
+		sq.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		sq.tooltip_text = ("Terminus" if space_index == 0 else str(board.get_space_info(space_index).get("name", ""))) \
+			+ (" (mortgaged)" if sq.mortgaged else "")
+		sq.gui_input.connect(func(event: InputEvent) -> void:
+			if event is InputEventMouseButton and event.pressed:
+				if event.button_index == MOUSE_BUTTON_LEFT:
+					_on_space_clicked(space_index)
+				elif event.button_index == MOUSE_BUTTON_RIGHT:
+					_show_property_details(space_index))
+	stack.custom_minimum_size = Vector2(PROP_SQUARE, PROP_SQUARE + maxi(0, group.size() - 1) * PROP_SQUARE_PEEK)
 	return stack
 
 
@@ -11051,7 +11290,7 @@ func _refresh_landmark_badges() -> void:
 		var key: int = int(lm["space"])
 		if not per_space.has(key):
 			per_space[key] = []
-		per_space[key].append({"color": PLAYER_COLORS[int(lm["owner"])], "text": _landmark_label(lm), "glyph": LANDMARK_GLYPHS.get(lm["spell"], "?"), "spell": lm["spell"]})
+		per_space[key].append({"color": PLAYER_COLORS[int(lm["owner"])], "text": _landmark_label(lm), "glyph": LANDMARK_GLYPHS.get(lm["spell"], "?"), "spell": lm["spell"], "id": int(lm["id"])})
 	for i in board.TOTAL_SPACES:
 		if board.spaces[i].has_method("set_landmarks"):
 			board.spaces[i].set_landmarks(per_space.get(i, []))
@@ -11746,9 +11985,9 @@ func _update_player_panels() -> void:
 		# the trade being negotiated stays here, outlined in gold -- its owner
 		# hasn't changed yet).
 		for group in _panel_property_groups(i):
-			flow.add_child(_build_property_stack(group, i))
+			flow.add_child(_build_property_mini_stack(group, i))
 
-		var spell_flow: HFlowContainer = player_spells_flows[i]
+		var spell_flow: Container = player_spells_flows[i]
 		for child in spell_flow.get_children():
 			child.queue_free()
 		spell_flow.add_child(_build_hand_stack(i))
@@ -11756,6 +11995,8 @@ func _update_player_panels() -> void:
 		player_effects_flows[i].visible = false
 		player_portraits[i].set_symbols(_attunement_lines(i).size(), _ongoing_cards(i).size(), _landmark_cards(i).size())
 
+	if _player_popup != null and _player_popup.visible:
+		_fill_player_popup(_player_popup_pid)
 	if _trading:
 		_populate_trade_flow(trader1_flow, _trade1_offered)
 		_populate_trade_spell_flow(trader1_flow, _trader1, _trade1_spells_offered)
@@ -12510,12 +12751,64 @@ func _clear_picker_preview() -> void:
 # A landmark badge on the board: zoom in on its card, like a spell link in
 # the log -- unless the player is picking a space (a board pick, building
 # or mortgaging, a trade, ...), where it counts as clicking that tile.
-func _on_landmark_badge_clicked(index: int, spell: String) -> void:
+func _on_landmark_badge_clicked(index: int, spell: String, landmark_id: int = -1) -> void:
 	if not _board_pick_spaces.is_empty() or _buying_house_or_unmortgaging or _selling_house_or_mortgaging \
 			or _picking_promised_land_property or _admin_picking_property or _trading:
 		_on_space_clicked(index)
 		return
-	_on_log_meta_clicked("spell:" + spell.uri_encode())   # (Buried Treasure: its token card)
+	var lm: Dictionary = {}
+	for e in _landmarks:
+		if int(e["id"]) == landmark_id:
+			lm = e
+	if lm.is_empty():
+		_on_log_meta_clicked("spell:" + spell.uri_encode())   # (Buried Treasure: its token card)
+		return
+	# The card, with what this one is doing written underneath.
+	var icon_path: String = str(SpellData.SPELLS.get(spell, {}).get("icon", ""))
+	if icon_path == "":
+		for exp in Expansions.LIST:
+			icon_path = str(exp.get("tokens", {}).get(spell, icon_path))
+	spell_card.show_card(load(icon_path) if icon_path != "" else null, _landmark_zoom_notes(lm))
+
+
+# The lines under a zoomed landmark: whose it is, and what's left of it.
+func _landmark_zoom_notes(lm: Dictionary) -> Array:
+	var spell: String = str(lm["spell"])
+	var level: int = int(lm["level"])
+	var owner_id: int = int(lm["owner"])
+	var space_index: int = int(lm["space"])
+	var where: String = _property_name(space_index)
+	var notes: Array = []
+	if lm.get("token", false):
+		notes.append("%s's Buried Treasure on %s" % [PLAYER_NAMES[owner_id], where])
+	else:
+		notes.append("%s's %s (Level %d) on %s" % [PLAYER_NAMES[owner_id], spell, level, where])
+	match spell:
+		"Toll Road":
+			notes.append("Opponents passing pay $20")
+		"Ensnaring Roots":
+			notes.append("Takes %d off an opponent's remaining movement" % int(_lvl(spell, level, "roll_penalty", 0)))
+		"Landmine":
+			notes.append("An opponent landing here pays $%d" % int(_lvl(spell, level, "amount", 0)))
+		"Stabilized Portal":
+			if lm["data"].has("destination"):
+				notes.append("Sends players to %s" % _property_name(int(lm["data"]["destination"])))
+		"Power Sink":
+			var color_name: String = _attunement_color_of_space(space_index).capitalize().replace("_", " ")
+			var victim: int = int(lm["data"].get("victim", board.spaces[space_index].owner_id))
+			var plus: int = int(_lvl(spell, level, "amount", 0))
+			notes.append("Owner: -%d %s Attunement%s" % [int(_lvl(spell, level, "penalty", 0)), color_name, (" -- %s: +%d" % [PLAYER_NAMES[owner_id], plus]) if plus > 0 else ""])
+			if victim >= 0:
+				notes.append("Discarded when %s lands here" % PLAYER_NAMES[victim])
+		"Contested Battlefield":
+			var orig: int = int(lm["data"].get("original_owner", -1))
+			if orig >= 0:
+				notes.append("Goes back to %s when it's discarded" % PLAYER_NAMES[orig])
+		"Buried Treasure":
+			notes.append("+$%d when %s lands here" % [BURIED_TREASURE_VALUE, PLAYER_NAMES[owner_id]])
+	if int(lm["triggers"]) > 0:
+		notes.append(_left_text(int(lm["triggers"]), "trigger", "triggers"))
+	return notes
 
 
 func _on_pick_banner_cancel() -> void:

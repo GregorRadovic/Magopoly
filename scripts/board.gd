@@ -2,7 +2,7 @@ extends Node2D
 
 signal space_clicked(index: int)
 # A landmark badge on space `index` was clicked; `spell` is its card.
-signal landmark_clicked(index: int, spell: String)
+signal landmark_clicked(index: int, spell: String, landmark_id: int)
 
 const SPACE_SCENE: PackedScene = preload("res://scenes/board_space.tscn")
 
